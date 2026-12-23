@@ -66,6 +66,15 @@ const BOOT_CHIP = 0x2000;
 const BOOT_PARAMS = 0x21;
 
 const offsetOf = (track, sector) => ((track - 1) * SECTORS_PER_TRACK + sector) * SECTOR;
+const D81 = {
+  extension: 'd81', tracks: TRACKS, sectorsPerTrack: SECTORS_PER_TRACK, firstFileSector: 0,
+  header: [DIR_TRACK, 0], headerBytes: [DIR_TRACK, FIRST_DIR_SECTOR], directory: [DIR_TRACK, FIRST_DIR_SECTOR],
+};
+// A CMD native partition; its BAM sector says how many tracks it has
+const DNP = {
+  extension: 'dnp', tracks: 15, sectorsPerTrack: 256, firstFileSector: 64,
+  header: [1, 1], headerBytes: [1, 34, 0x48], directory: [1, 34], bam: [1, 2], bamBytes: [0, 0, 0x48, 0xb7, 0, 0, 0, 0, 15],
+};
 
 function stockDriver() {
   const driver = Buffer.alloc(DRIVER_SIZE, 0xea);
@@ -141,15 +150,24 @@ function bootFile(driver = stockDriver(), startUp = [], layout = GEOS64) {
 }
 
 class Disk {
-  constructor() {
-    this.image = Buffer.alloc(TRACKS * SECTORS_PER_TRACK * SECTOR);
-    this.nextSector = 0;
+  constructor(format = D81) {
+    this.format = format;
+    this.extension = format.extension;
+    this.image = Buffer.alloc(format.tracks * format.sectorsPerTrack * SECTOR);
+    this.nextSector = format.firstFileSector;
     this.slots = [];
-    const header = offsetOf(DIR_TRACK, 0);
-    this.image[header] = DIR_TRACK;
-    this.image[header + 1] = FIRST_DIR_SECTOR;
+    this.image.set(format.headerBytes, this.offsetOf(...format.header));
+    if (format.bam) this.image.set(format.bamBytes, this.offsetOf(...format.bam));
     this.slotsPerSector = SECTOR / DIR_SLOT;
-    this.image[offsetOf(DIR_TRACK, FIRST_DIR_SECTOR) + 1] = 0xff;
+    this.image[this.offsetOf(...format.directory) + 1] = 0xff;
+  }
+
+  offsetOf(track, sector) {
+    return ((track - 1) * this.format.sectorsPerTrack + sector) * SECTOR;
+  }
+
+  placeOf(n) {
+    return { track: FIRST_FILE_TRACK + Math.floor(n / this.format.sectorsPerTrack), sector: n % this.format.sectorsPerTrack };
   }
 
   addFile(name, data, geosType = 0) {
@@ -171,9 +189,9 @@ class Disk {
 
   // The image offsets of a record's sectors, along its chain from the index block
   recordSectors(slot, i, image = this.image) {
-    const index = offsetOf(image[slot + SLOT_FIRST], image[slot + SLOT_FIRST + 1]);
-    const sectors = [offsetOf(image[index + 2 + 2 * i], image[index + 3 + 2 * i])];
-    for (let at = sectors[0]; image[at]; sectors.push(at)) at = offsetOf(image[at], image[at + 1]);
+    const index = this.offsetOf(image[slot + SLOT_FIRST], image[slot + SLOT_FIRST + 1]);
+    const sectors = [this.offsetOf(image[index + 2 + 2 * i], image[index + 3 + 2 * i])];
+    for (let at = sectors[0]; image[at]; sectors.push(at)) at = this.offsetOf(image[at], image[at + 1]);
     return sectors;
   }
 
@@ -185,21 +203,21 @@ class Disk {
     const sectors = [];
     for (let at = 0; at < data.length || !sectors.length; at += SECTOR - 2) sectors.push(this.nextSector++);
     sectors.forEach((n, i) => {
-      const track = FIRST_FILE_TRACK + Math.floor(n / SECTORS_PER_TRACK);
-      const o = offsetOf(track, n % SECTORS_PER_TRACK);
+      const { track, sector } = this.placeOf(n);
+      const o = this.offsetOf(track, sector);
       const chunk = data.subarray(i * (SECTOR - 2), (i + 1) * (SECTOR - 2));
       const last = i === sectors.length - 1;
-      const next = sectors[i + 1];
-      this.image[o] = last ? 0 : FIRST_FILE_TRACK + Math.floor(next / SECTORS_PER_TRACK);
-      this.image[o + 1] = last ? chunk.length + 1 : next % SECTORS_PER_TRACK;
+      const next = last ? null : this.placeOf(sectors[i + 1]);
+      this.image[o] = last ? 0 : next.track;
+      this.image[o + 1] = last ? chunk.length + 1 : next.sector;
       chunk.copy(this.image, o + 2);
     });
-    return { track: FIRST_FILE_TRACK + Math.floor(sectors[0] / SECTORS_PER_TRACK), sector: sectors[0] % SECTORS_PER_TRACK };
+    return this.placeOf(sectors[0]);
   }
 
   addSlot(name, first, geosType) {
     assert.ok(this.slots.length < this.slotsPerSector, 'the directory has one sector');
-    const slot = offsetOf(DIR_TRACK, FIRST_DIR_SECTOR) + this.slots.length * DIR_SLOT;
+    const slot = this.offsetOf(...this.format.directory) + this.slots.length * DIR_SLOT;
     this.image[slot + SLOT_TYPE] = USR_CLOSED;
     this.image[slot + SLOT_FIRST] = first.track;
     this.image[slot + SLOT_FIRST + 1] = first.sector;
@@ -224,8 +242,9 @@ function withHarness(body) {
     const asCpp = run(['c++', '-x', 'c++', '-std=gnu++17', '-Wall', '-Werror', '-fsyntax-only', HARNESS_SOURCE]);
     assert.equal(asCpp.status, 0, asCpp.err);
     const launch = (disk, time = [], version = '64', env = {}) => {
-      fs.writeFileSync(path.join(dir, 'in.d81'), disk.image);
-      const r = run([path.join(dir, 'harness'), version, path.join(dir, 'in.d81'), path.join(dir, 'out.prg'), path.join(dir, 'out.d81'), ...time.map(String)], env);
+      const input = path.join(dir, `in.${disk.extension ?? D81.extension}`);
+      fs.writeFileSync(input, disk.image);
+      const r = run([path.join(dir, 'harness'), version, input, path.join(dir, 'out.prg'), path.join(dir, 'out.d81'), ...time.map(String)], env);
       const out = r.status === 0 ? fs.readFileSync(path.join(dir, 'out.prg')) : null;
       const image = r.status === 0 ? fs.readFileSync(path.join(dir, 'out.d81')) : null;
       const boot = r.out.match(/ boot=(\d+),(\d+)/);
@@ -728,9 +747,13 @@ for (const version of ['64', '128']) {
   });
 }
 
-// Wheels 4.4 as its disks have it: Toolbox's record 0 detects drives and its record 4 is the 1581 driver, whose turbo
-// code ends the record; the boot file holds the driver of the drive it shipped for
+// Wheels 4.4 as its disks have it: Toolbox's record 0 detects drives, its record 4 is the 1581 driver and its record 15
+// the one for native partitions, whose turbo code ends the record; the boot file holds the driver of the drive it
+// shipped for, or was set up on
 const WHEELS_TYPE_1581 = 3;
+const WHEELS_TYPE_NATIVE = 4;
+const WHEELS_1581 = { what: '1581', format: D81, type: WHEELS_TYPE_1581, record: 4 };
+const WHEELS_NATIVE = { what: 'native partition', format: DNP, type: WHEELS_TYPE_NATIVE, record: 15 };
 const WHEELS_DRIVER_LENGTH = 2940;
 const WHEELS_EXIT_TURBO = 0x9300;
 const WHEELS_LEAVE = 0x9340;
@@ -764,13 +787,13 @@ const WHEELS = {
   },
 };
 
-function wheelsDriver() {
+function wheelsDriver(type = WHEELS_TYPE_1581) {
   const driver = Buffer.alloc(WHEELS_DRIVER_LENGTH, 0xea);
   const vectors = [0x9140, 0x9180, WHEELS_EXIT_TURBO, 0x9380, 0x93c0, 0x9400, 0x9440, 0x9480, 0x94c0, 0x9500];
   for (let i = 0; i < 24; i++) driver.writeUInt16LE(vectors[i] ?? 0x9600 + i, 2 * i);
   for (let i = 0; i < JUMP_COUNT; i++) driver.set([0x4c, ...le(0x9700 + i)], JUMP_SLOTS + 3 * i);
   driver.set([0xea, 0xea, 0x60], JUMP_SLOTS + 3 * 6);
-  driver[TYPE_BYTE] = WHEELS_TYPE_1581;
+  driver[TYPE_BYTE] = type;
   driver.set([0x8a, 0x48, 0x20, ...le(WHEELS_LEAVE), 0x20, ...le(WHEELS_KEEP_STATE), 0x68, 0xaa, 0x60], WHEELS_EXIT_TURBO - DRIVER_AREA);
   driver.set([0x20, 0x00, 0x93, 0xa5, 0x8e, 0x8d, 0x00, 0xdd, 0x2c, 0x00, 0xdd, 0x10, 0xfb, 0x60], WHEELS_RELEASE - DRIVER_AREA);
   return driver;
@@ -787,10 +810,17 @@ function wheelsDetection() {
   return code;
 }
 
-function wheelsDisk(target, { records = [wheelsDetection(), Buffer.alloc(300, 1), Buffer.alloc(300, 2), Buffer.alloc(300, 3), wheelsDriver()] } = {}) {
-  const disk = new Disk();
+function wheelsRecords() {
+  const records = Array.from({ length: WHEELS_NATIVE.record + 1 }, (_, i) => Buffer.alloc(300, i));
+  records[0] = wheelsDetection();
+  for (const { record, type } of [WHEELS_1581, WHEELS_NATIVE]) records[record] = wheelsDriver(type);
+  return records;
+}
+
+function wheelsDisk(target, { records = wheelsRecords(), drive = WHEELS_1581 } = {}) {
+  const disk = new Disk(drive.format);
   const shipped = stockDriver();
-  shipped[TYPE_BYTE] = target.shippedType;
+  shipped[TYPE_BYTE] = drive === WHEELS_NATIVE ? WHEELS_TYPE_NATIVE : target.shippedType;
   const { file, body } = bootFile(shipped, [...target.clock, ...target.date], { ...target, startUpAt: START_AT_IN_BODY });
   const toolbox = disk.addVlir(target.toolbox, records);
   disk.addFile(target.boot, file);
@@ -830,72 +860,88 @@ for (const [version, target] of Object.entries(WHEELS)) {
   const relocations = arrayIn(target.driver)(`${target.prefix}Relocations`);
   const body = (r) => (version === 'wheels128' ? r.boot : r.prg.subarray(2 + target.load - BASIC_START));
 
-  test(`${name}: Toolbox's 1581 driver gets the TR transport, and the boot file that driver`, { skip }, () => {
-    withHarness((launch) => {
-      const { disk, toolbox, records, body: stock } = wheelsDisk(target);
-      const r = launch(disk, [], version);
-      assert.equal(r.status, 0, r.err);
-      assert.match(r.out, /changed=1/);
-
-      const expected = wheelsDriver();
-      const moved = Buffer.from(code);
-      for (const at of relocations) moved.writeUInt16LE(moved.readUInt16LE(at) + WHEELS_RELEASE - DRIVER_AREA, at);
-      moved.copy(expected, WHEELS_RELEASE - DRIVER_AREA);
-      expected[WHEELS_LEAVE - DRIVER_AREA] = 0x60;
-      for (const i of [0, 1, 4, 5, 6, 7, 8, 9]) expected.writeUInt16LE(WHEELS_RELEASE + entries[i], 2 * i);
-      for (const [slot, entry] of [[7, 11], [9, 12]]) expected.writeUInt16LE(WHEELS_RELEASE + entries[entry], JUMP_SLOTS + 3 * slot + 1);
-      assert.equal(disk.record(toolbox, 4, r.image).equals(expected), true, 'record 4');
-      for (const i of [1, 2, 3]) assert.equal(disk.record(toolbox, i, r.image).equals(records[i]), true, `record ${i}`);
-
-      const boot = Buffer.from(stock);
-      boot.fill(0, target.driverAt, target.driverAt + DRIVER_SIZE);
-      expected.copy(boot, target.driverAt);
-      if (target.resetKey) boot[target.resetKey.at] = 0;
-      const clockAt = START_AT_IN_BODY + target.beforeClock.length;
-      const dateAt = START_AT_IN_BODY + target.clock.length;
-      const memory = {};
-      assert.deepEqual(runClock(body(r).subarray(clockAt, dateAt), memory), [0x02, 0x42, 0x07, PM | 0x03], '3:07:42 PM');
-      assert.deepEqual(memory, { [CRB]: 0 });
-      boot.set(target.beforeClock, START_AT_IN_BODY);
-      body(r).copy(boot, clockAt, clockAt, dateAt);
-      boot.set(wheelsDate(21, 10, 26), dateAt);
-      assert.equal(body(r).equals(boot), true, 'the boot file');
-
-      const again = launch({ image: r.image }, [], version);
-      assert.match(again.out, /changed=0/);
-      assert.equal(again.image.equals(r.image), true);
-      assert.equal(again.prg.equals(r.prg), true);
-    });
-  });
-
-  test(`${name}: Toolbox finds the TR as a 1581 at device 8, and any other drive but a 1581 as before`, { skip }, () => {
-    withHarness((launch) => {
-      const { disk, toolbox, records } = wheelsDisk(target);
-      const patched = disk.record(toolbox, 0, launch(disk, [], version).image);
-      const CMD_HD = 0x20;
-      const drives = { 9: 1, 10: 2, 11: CMD_HD, 12: WHEELS_TYPE_1581 };
-      assert.deepEqual([9, 10, 11].map((d) => detect(records[0], d, drives)), [1, 2, CMD_HD], 'the stand-in detection');
-      assert.equal(detect(patched, 8, drives), WHEELS_TYPE_1581, 'with nothing on the serial bus');
-      assert.deepEqual([9, 10, 11, 12, 13].map((d) => detect(patched, d, drives)), [1, 2, CMD_HD, 0, 0]);
-    });
-  });
-
-  test(`${name}: a set-up cut short after any sector is finished the next time`, { skip }, () => {
-    withHarness((launch) => {
-      const { disk, toolbox } = wheelsDisk(target);
-      const whole = launch(disk, [], version).image;
-      const written = [4, 0].flatMap((i) => disk.recordSectors(toolbox, i)).filter((at) => !disk.image.subarray(at, at + SECTOR).equals(whole.subarray(at, at + SECTOR)));
-      assert.ok(written.length > 3);
-      const cut = { image: Buffer.from(disk.image) };
-      for (const at of written.slice(0, -1)) {
-        whole.copy(cut.image, at, at, at + SECTOR);
-        const r = launch(cut, [], version);
+  for (const drive of [WHEELS_1581, WHEELS_NATIVE]) {
+    test(`${name}: Toolbox's ${drive.what} driver gets the TR transport, and the boot file that driver`, { skip }, () => {
+      withHarness((launch) => {
+        const { disk, toolbox, records, body: stock } = wheelsDisk(target, { drive });
+        const r = launch(disk, [], version);
         assert.equal(r.status, 0, r.err);
         assert.match(r.out, /changed=1/);
-        assert.equal(r.image.equals(whole), true, `cut after the sector at ${at}`);
-      }
+
+        const expected = wheelsDriver(drive.type);
+        const moved = Buffer.from(code);
+        for (const at of relocations) moved.writeUInt16LE(moved.readUInt16LE(at) + WHEELS_RELEASE - DRIVER_AREA, at);
+        moved.copy(expected, WHEELS_RELEASE - DRIVER_AREA);
+        expected[WHEELS_LEAVE - DRIVER_AREA] = 0x60;
+        for (const i of [0, 1, 4, 5, 6, 7, 8, 9]) expected.writeUInt16LE(WHEELS_RELEASE + entries[i], 2 * i);
+        for (const [slot, entry] of [[7, 11], [9, 12]]) expected.writeUInt16LE(WHEELS_RELEASE + entries[entry], JUMP_SLOTS + 3 * slot + 1);
+        assert.equal(disk.record(toolbox, drive.record, r.image).equals(expected), true, 'the driver');
+        for (let i = 1; i < records.length; i++) {
+          if (i !== drive.record) assert.equal(disk.record(toolbox, i, r.image).equals(records[i]), true, `record ${i}`);
+        }
+
+        const boot = Buffer.from(stock);
+        boot.fill(0, target.driverAt, target.driverAt + DRIVER_SIZE);
+        expected.copy(boot, target.driverAt);
+        if (target.resetKey) boot[target.resetKey.at] = 0;
+        const clockAt = START_AT_IN_BODY + target.beforeClock.length;
+        const dateAt = START_AT_IN_BODY + target.clock.length;
+        const memory = {};
+        assert.deepEqual(runClock(body(r).subarray(clockAt, dateAt), memory), [0x02, 0x42, 0x07, PM | 0x03], '3:07:42 PM');
+        assert.deepEqual(memory, { [CRB]: 0 });
+        boot.set(target.beforeClock, START_AT_IN_BODY);
+        body(r).copy(boot, clockAt, clockAt, dateAt);
+        boot.set(wheelsDate(21, 10, 26), dateAt);
+        assert.equal(body(r).equals(boot), true, 'the boot file');
+
+        const again = launch({ ...disk, image: r.image }, [], version);
+        assert.match(again.out, /changed=0/);
+        assert.equal(again.image.equals(r.image), true);
+        assert.equal(again.prg.equals(r.prg), true);
+      });
     });
-  });
+
+    test(`${name}: Toolbox finds the TR as a ${drive.what} at device 8, and any other drive but a 1581 as before`, { skip }, () => {
+      withHarness((launch) => {
+        const { disk, toolbox, records } = wheelsDisk(target, { drive });
+        const patched = disk.record(toolbox, 0, launch(disk, [], version).image);
+        const CMD_HD = 0x20;
+        const drives = { 9: 1, 10: 2, 11: CMD_HD, 12: WHEELS_TYPE_1581 };
+        assert.deepEqual([9, 10, 11].map((d) => detect(records[0], d, drives)), [1, 2, CMD_HD], 'the stand-in detection');
+        assert.equal(detect(patched, 8, drives), drive.type, 'with nothing on the serial bus');
+        assert.deepEqual([9, 10, 11, 12, 13].map((d) => detect(patched, d, drives)), [1, 2, CMD_HD, 0, 0]);
+      });
+    });
+
+    test(`${name}: a set-up for a ${drive.what} cut short after any sector is finished the next time`, { skip }, () => {
+      withHarness((launch) => {
+        const { disk, toolbox } = wheelsDisk(target, { drive });
+        const whole = launch(disk, [], version).image;
+        const written = [drive.record, 0].flatMap((i) => disk.recordSectors(toolbox, i)).filter((at) => !disk.image.subarray(at, at + SECTOR).equals(whole.subarray(at, at + SECTOR)));
+        assert.ok(written.length > 3);
+        const cut = { ...disk, image: Buffer.from(disk.image) };
+        for (const at of written.slice(0, -1)) {
+          whole.copy(cut.image, at, at, at + SECTOR);
+          const r = launch(cut, [], version);
+          assert.equal(r.status, 0, r.err);
+          assert.match(r.out, /changed=1/);
+          assert.equal(r.image.equals(whole), true, `cut after the sector at ${at}`);
+        }
+      });
+    });
+
+    test(`${name}: a Toolbox set up on the other kind of image finds the TR as a ${drive.what}`, { skip }, () => {
+      withHarness((launch) => {
+        const other = wheelsDisk(target, { drive: drive === WHEELS_NATIVE ? WHEELS_1581 : WHEELS_NATIVE });
+        const setUp = launch(other.disk, [], version).image;
+        const records = other.records.map((_, i) => other.disk.record(other.toolbox, i, setUp));
+        const { disk, toolbox } = wheelsDisk(target, { drive, records });
+        const r = launch(disk, [], version);
+        assert.equal(r.status, 0, r.err);
+        assert.equal(detect(disk.record(toolbox, 0, r.image), 8, {}), drive.type);
+      });
+    });
+  }
 
   test(`${name}: a Toolbox that is not the known one is refused`, { skip }, () => {
     withHarness((launch) => {

@@ -31,18 +31,18 @@ next row as that row's kind:
 | 819200, or 822400 with error bytes | D81 |
 
 `d64_open_exact()` takes only the sizes in the table and refuses anything between them. The TR block device mounts
-through it, so a truncated or padded file is no image rather than one read past its end.
+these kinds through it, so a truncated or padded file is no image rather than one read past its end.
 
 A DNP, one CMD native partition as a file, is never picked by size: a 3-track one is as long as a 40-track D64. A
-caller that knows it by its name opens it with `d64_open_dnp()`, which checks the content. No firmware feature opens
-one yet.
+caller that knows it by its name opens it with `d64_open_dnp()`, which checks the content. `DiskImageOpen()`
+(`DiskImage/DiskImage.h`) does so for a name ending in `.dnp`, and takes the rest through `d64_open_exact()`.
 
 ## Who uses it
 
 | Caller | What it takes from the engine |
 |---|---|
-| TR block device (`BlockDevice/TRBlockImage.h`) | `d64_open_exact`, the geometry, `d64_block_read`/`d64_block_write`; `INFO` reports `fmt + 1` and `d64_sectors()`. It leaves the error table unread. |
-| GEOS (`GEOS/GeosDiskPatch.h`, `GEOS/GeosBoot.h`) | `d64_open_exact`, `d64_dir_check` before anything reads the directory, `d64_find` and the file reader for the boot file, the directory iterator and the file reader for setting up CONFIGURE, `d64_block_read`/`d64_block_write` for bringing an old TR mouse driver up to date and rewriting CONFIGURE's records in place, and for adding the TR input driver `d64_dir_room`, `d64_blocks_allocatable`, `d64_create`/`d64_write`/`d64_close_write` and `d64_alloc_next`. What stays GEOS's own is the info block, the GEOS bytes of the directory entry, and moving the driver ahead of the other input drivers. |
+| TR block device (`BlockDevice/TRBlockImage.h`) | `DiskImageOpen`, the geometry, `d64_block_read`/`d64_block_write`; `INFO` reports `fmt + 1` and `d64_sectors()`. It leaves the error table unread. |
+| GEOS (`GEOS/GeosDiskPatch.h`, `GEOS/GeosBoot.h`) | `DiskImageOpen`, `d64_dir_check` before anything reads the directory, `d64_find` and the file reader for the boot file, the directory iterator and the file reader for setting up CONFIGURE, `d64_block_read`/`d64_block_write` for bringing an old TR mouse driver up to date and rewriting CONFIGURE's records in place, and for adding the TR input driver `d64_dir_room`, `d64_blocks_allocatable`, `d64_create`/`d64_write`/`d64_close_write` and `d64_alloc_next`. What stays GEOS's own is the info block, the GEOS bytes of the directory entry, and moving the driver ahead of the other input drivers. |
 | TR menu (`D64.ino`, through `MenuDisk.h`) | `d64_open` with the track count the extension and size give, the directory iterator for the listing, and the file reader to load a program into RAM. The listing shows what a drive's would: a deleted entry (type byte 0) is left out, and an empty slot does not end its sector. It starts at the first directory sector (18/1, or 40/3 on a D81) whatever the header links to, as the menu always has. It reads only. It opens short D64s down to 171520 bytes (some copiers write them; `Realm.d64` is one), so a sector past the file's end fails to read instead of the image being refused. |
 
 ## Allocation: one allocator, as 1541 DOS does it

@@ -61,6 +61,7 @@ struct GeosTarget
    // Puts the TR's transport in the disk driver of Image, the boot file with its load address
    bool (*PlaceDriver)(struct GeosDisk *Disk, uint8_t *Image, uint32_t Length, uint32_t Capacity);
    uint8_t BootMemory;     // the C128 MMU setting the boot file loads and starts under
+   uint8_t NativeTracks;   // the most tracks of a native partition its disk driver takes, or 0 for a D81 only
 };
 
 struct GeosBootDisk { bool HasDeskTop, HasDriver; };
@@ -162,11 +163,24 @@ FLASHMEM static bool GeosHasFile(struct GeosDisk *Disk, const char *Name, bool *
    return Result >= 0 || GeosFailed(Disk, PSTR("the image could not be read"));
 }
 
-// Checks the image and says whether it is the target's boot disk and already holds the TR driver.
+// Checks the image and says whether it is the target's boot disk and already holds the TR driver. A boot disk too large
+// for the target is refused here, before the launch copies it.
 FLASHMEM static inline bool GeosInspect(struct GeosDisk *Disk, struct GeosBootDisk *Found)
 {
-   return GeosCheckDisk(Disk) && GeosHasFile(Disk, Disk->Target->DeskTopName, &Found->HasDeskTop) &&
-          GeosHasFile(Disk, Disk->Target->DriverName, &Found->HasDriver);
+   const uint8_t NativeTracks = Disk->Target->NativeTracks;
+
+   if (!GeosCheckDisk(Disk) || !GeosHasFile(Disk, Disk->Target->DeskTopName, &Found->HasDeskTop) ||
+       !GeosHasFile(Disk, Disk->Target->DriverName, &Found->HasDriver))
+   {
+      return false;
+   }
+   if (Found->HasDeskTop && Disk->Image.fmt == D64_FMT_DNP && Disk->Image.tracks > NativeTracks)
+   {
+      snprintf(Disk->Error, sizeof Disk->Error, PSTR("this native partition has %u tracks,\r\nand the most is %u"),
+               Disk->Image.tracks, NativeTracks);
+      return false;
+   }
+   return true;
 }
 
 FLASHMEM static uint16_t GeosDriverDataBlocks(const struct GeosTarget *Target)

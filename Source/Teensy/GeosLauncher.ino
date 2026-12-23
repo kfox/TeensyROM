@@ -41,7 +41,7 @@ FLASHMEM static bool GeosHasImageExtension(const struct GeosLauncher *Launcher, 
    const char *Extension = Name + Length - GEOS_EXT_LENGTH;
 
    if (Length <= GEOS_EXT_LENGTH) return false;
-   return !strcasecmp(Extension, GEOS_IMAGE_EXTENSION) || (Launcher->NativePartitions && !strcasecmp(Extension, DNP_EXTENSION));
+   return !strcasecmp(Extension, GEOS_IMAGE_EXTENSION) || (Launcher->Target.NativeTracks && !strcasecmp(Extension, DNP_EXTENSION));
 }
 
 FLASHMEM static bool GeosIsPatchedCopy(const char *Name)
@@ -214,7 +214,7 @@ FLASHMEM static bool GeosSetUpImage(const struct GeosLauncher *Launcher, const c
 {
    char Source[MaxNamePathLength], CopyName[MaxItemNameLength + sizeof GEOS_COPY_TAG], Copy[MaxNamePathLength];
    char Error[GEOS_ERROR_SIZE];
-   struct GeosBootDisk Found;
+   struct GeosBootDisk Found = {};
    bool NeedsDriver;
 
    GeosPath(Source, sizeof Source, Launcher, Name);
@@ -223,7 +223,7 @@ FLASHMEM static bool GeosSetUpImage(const struct GeosLauncher *Launcher, const c
    if (!GeosInspectFile(Launcher, Source, &Found, Error, sizeof Error))
    {
       SendMsgPrintfln(PSTR("%s:\r\n%s"), Name, Error);
-      return false;
+      return Found.HasDeskTop;
    }
    if (!Found.HasDeskTop) return false;
    NeedsDriver = !Found.HasDriver;

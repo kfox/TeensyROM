@@ -2,12 +2,13 @@
 // geos_disk_patch_harness IN OUT: the firmware's GEOS boot-disk patch, run on an image file.
 // Exits 0 after writing OUT, 1 with the patcher's refusal on stderr, 3 if a refusal changed the image.
 // geos_disk_patch_harness --inspect IN: prints what GeosInspect found, or exits 1 with its refusal.
+// geos_disk_patch_harness --inspect-wheels IN: the same for a Wheels 128 boot disk.
 #include <stdlib.h>
 
 #include "../GEOS/GeosTargets.h"
 
 
-#define MAX_IMAGE 822400
+#define MAX_IMAGE (255 * 65536)
 
 // One byte past the largest image, so an oversized file reads as a size no format has
 static uint8_t Image[MAX_IMAGE + 1], Original[MAX_IMAGE + 1];
@@ -44,21 +45,22 @@ int main(int argc, char **argv)
    static struct GeosDisk Disk;
    FILE *In, *Out;
    size_t Size;
-   bool Inspecting;
+   bool InspectingWheels, Inspecting;
 
    if (argc != 3) return 2;
-   Inspecting = !strcmp(argv[1], "--inspect");
+   InspectingWheels = !strcmp(argv[1], "--inspect-wheels");
+   Inspecting = InspectingWheels || !strcmp(argv[1], "--inspect");
    In = fopen(Inspecting ? argv[2] : argv[1], "rb");
    if (!In) return 2;
    Size = fread(Image, 1, sizeof Image, In);
    fclose(In);
    memcpy(Original, Image, Size);
 
-   Disk.Target = &Geos128Launcher.Target;
+   Disk.Target = InspectingWheels ? &Wheels128Launcher.Target : &Geos128Launcher.Target;
    Disk.Context = Image;
    Disk.Read = ReadBlock;
    Disk.Write = WriteBlock;
-   GeosDiskOpen(&Disk, Size, "");
+   GeosDiskOpen(&Disk, Size, Inspecting ? argv[2] : "");
    if (Inspecting) return Inspect(&Disk);
    if (!GeosInstallDriver(&Disk, &Date))
    {

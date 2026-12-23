@@ -194,6 +194,18 @@ const REFUSED_CASES = {
   },
 };
 
+// A CMD native partition whose directory holds one file
+function nativePartition(tracks, name) {
+  const image = Buffer.alloc(tracks * 256 * SECTOR);
+  const [header, bam, directory] = [1, 2, 34].map((sector) => sector * SECTOR);
+  image.set([1, 34, 0x48], header);
+  image.set([0, 0, 0x48, 0xb7, 0, 0, 0, 0, tracks], bam);
+  image.set([0, 0xff, USR_CLOSED], directory);
+  image.fill(PAD, directory + 5, directory + 21);
+  image.write(name, directory + 5, 'latin1');
+  return image;
+}
+
 function maskMouseDate(image) {
   const name = Buffer.concat([Buffer.from(MOUSE_NAME, 'latin1'), Buffer.alloc(16 - MOUSE_NAME.length, PAD)]);
   const found = Buffer.from(image).indexOf(name);
@@ -267,6 +279,21 @@ test('the firmware patch matches trmouse.py', { skip }, async (t) => {
       assert.equal(inspect('patched', fs.readFileSync(firmware.out)), 'desktop=1 driver=1');
     });
   }
+
+  await t.test('dnp: inspect refuses a Wheels boot disk of more tracks than its driver takes, and passes over a data disk', () => {
+    const inspect = (tracks, name) => {
+      const file = path.join(dir, `wheels-${tracks}.dnp`);
+      fs.writeFileSync(file, nativePartition(tracks, name));
+      return run(path.join(dir, 'harness'), ['--inspect-wheels', file]);
+    };
+    assert.equal(inspect(15, 'Toolbox 128').stdout.trim(), 'desktop=1 driver=0');
+    assert.equal(inspect(255, 'LETTERS').stdout.trim(), 'desktop=0 driver=0');
+    for (const tracks of [16, 255]) {
+      const refused = inspect(tracks, 'Toolbox 128');
+      assert.equal(refused.status, 1, `${tracks} tracks: ${refused.stdout}`);
+      assert.match(refused.stderr, new RegExp(`this native partition has ${tracks} tracks,\\r\\nand the most is 15`));
+    }
+  });
 
   await t.test('d64: a 40-track disk takes the driver on its first 35 tracks', () => {
     const disk = withDriver('d64');

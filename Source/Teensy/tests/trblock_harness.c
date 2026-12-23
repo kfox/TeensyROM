@@ -11,7 +11,7 @@
 
 #include "../BlockDevice/TRBlockImage.h"
 
-#define MAX_IMAGE 822400
+#define MAX_IMAGE (255 * 65536)
 
 // One byte past the largest image, so an oversized file reads as a size no image has
 static uint8_t Bytes[MAX_IMAGE + 1], Boot[MAX_IMAGE];

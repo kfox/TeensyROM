@@ -36,6 +36,7 @@ const FORMATS = {
   'd64 with 40 tracks': { kind: 1, tracks: 40, sectors: (track) => (track <= 35 ? zoneSectors(track) : 17) },
   'd64 with error bytes': { kind: 1, tracks: 35, sectors: zoneSectors, errorBytes: true },
   'd81 with error bytes': { kind: 3, tracks: 80, sectors: () => 40, errorBytes: true },
+  dnp: { kind: 4, tracks: 15, sectors: () => 256, extension: 'dnp' },
 };
 
 const blockNumber = (format, track, sector) => {
@@ -54,7 +55,13 @@ const sectorBytes = (number) => Buffer.from(Array.from({ length: SECTOR }, (_, i
 function makeImage(format) {
   const blocks = Array.from({ length: totalBlocks(format) }, (_, n) => sectorBytes(n));
   if (format.errorBytes) blocks.push(Buffer.alloc(totalBlocks(format), 1));
-  return Buffer.concat(blocks);
+  const image = Buffer.concat(blocks);
+  // the header's and the BAM's mark, and the BAM's track count, without which a partition does not open
+  if (format.extension === 'dnp') {
+    image[1 * SECTOR + 2] = image[2 * SECTOR + 2] = 0x48;
+    image[2 * SECTOR + 8] = format.tracks;
+  }
+  return image;
 }
 
 const hex = (n) => n.toString(16);
@@ -84,7 +91,7 @@ function harness() {
 
 function run(kind, script, mode, boot) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trblock-run-'));
-  const image = path.join(dir, 'in.img'), out = path.join(dir, 'out.img');
+  const image = path.join(dir, `in.${FORMATS[kind].extension ?? 'img'}`), out = path.join(dir, 'out.img');
   fs.writeFileSync(image, makeImage(FORMATS[kind]));
   if (boot) {
     fs.writeFileSync(path.join(dir, 'boot.bin'), boot);
@@ -125,7 +132,8 @@ for (const [kind, format] of Object.entries(FORMATS)) {
   });
 
   test(`${kind}: the sector after a track's last, track 0 and the track past the end fail with bad address`, { skip }, () => {
-    const cases = [[0, 0], [format.tracks + 1, 0], [1, format.sectors(1)], [format.tracks, format.sectors(format.tracks)], [255, 255]];
+    const cases = [[0, 0], [format.tracks + 1, 0], [1, format.sectors(1)], [format.tracks, format.sectors(format.tracks)], [255, 255]]
+      .filter(([, sector]) => sector <= 0xff);   // a native partition's tracks have every sector ADDR1 can name
     for (const [track, sector] of cases) {
       assert.equal(statusOf(command(READ, { addr0: track, addr1: sector }) + 'svc\n', kind), hex(BAD_ADDRESS), `${track}/${sector}`);
     }

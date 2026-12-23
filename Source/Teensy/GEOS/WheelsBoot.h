@@ -35,9 +35,10 @@ static const uint16_t WheelsDetect[] PROGMEM =
 };
 enum WheelsDetectWord { DetectDevice = 1, DetectListen = 4, DetectCmd = 12, Detect1541 = 17, Detect1581 = 22 };
 
-// What the TR puts over it. Device 8 is the TR's 1581. A real 1581 reads as absent, since its driver is the TR's.
+// What the TR puts over it. Device 8 is the TR's drive. A real 1581 reads as absent, since on a D81 its driver is the TR's.
 // The absent path stays where the stock one is: Wheels 64's record has a sector boundary in it, and only one sector
-// may change, so a write cut short leaves one detection or the other.
+// of the detection may change, so a write cut short leaves one detection or the other. A native partition's answer is
+// past the boundary, so the detection can be the TR's while the answer is still the 1581's.
 static const uint8_t WheelsTRDetect[] PROGMEM =
 {
    0xad, 0x00, 0x00,       // lda device
@@ -137,7 +138,7 @@ FLASHMEM static bool WheelsReplaceTransport(uint8_t *Driver, uint32_t Length, co
 }
 
 // Where in the detection the branch to "lda #3 : rts" of its 1581 test lands, or NULL if it cannot reach one.
-// A copy set up for a native partition already has its answer there.
+// A Toolbox set up for a native partition already has its answer there.
 FLASHMEM static uint8_t *WheelsFind1581Answer(uint8_t *Detect, const uint8_t *End)
 {
    const uint8_t *Reach = Detect + TRDetectBranch + 1 + 127;
@@ -149,12 +150,23 @@ FLASHMEM static uint8_t *WheelsFind1581Answer(uint8_t *Detect, const uint8_t *En
    return NULL;
 }
 
-FLASHMEM static bool WheelsReplaceDetection(uint8_t *Body, uint32_t Length, uint8_t Type)
+static const uint16_t WheelsTRDetected[] PROGMEM =
 {
-   uint8_t *At = WHEELS_FIND(Body, Length, WheelsDetect), *Answer;
+   0xad, WHEELS_ANY, WHEELS_ANY, 0xc9, 0x08, 0xf0, WHEELS_ANY, 0x20, WHEELS_ANY, WHEELS_ANY, 0x30, 0x0f,
+};
+
+// The TR's detection may be there already with the other kind of image's answer: Toolbox can come from a disk of that
+// kind, or a write was cut short
+FLASHMEM static bool WheelsReplaceDetection(uint8_t *Body, uint32_t Length, uint8_t Type, bool *Changed)
+{
+   uint8_t *Placed = WHEELS_FIND(Body, Length, WheelsTRDetected), *Answer;
+   uint8_t *At = Placed ? Placed : WHEELS_FIND(Body, Length, WheelsDetect);
    uint16_t Device, Listen, Cmd, Is1541;
 
    if (!At || !(Answer = WheelsFind1581Answer(At, Body + Length))) return false;
+   *Changed = !Placed || Answer[1] != Type;
+   Answer[1] = Type;
+   if (Placed) return true;
    Device = GeosWord(At + DetectDevice);
    Listen = GeosWord(At + DetectListen);
    Cmd = GeosWord(At + DetectCmd);
@@ -165,14 +177,8 @@ FLASHMEM static bool WheelsReplaceDetection(uint8_t *Body, uint32_t Length, uint
    GeosPutWord(At + TRDetectCmd, Cmd);
    GeosPutWord(At + TRDetect1541, Is1541);
    At[TRDetectBranch] = Answer - (At + TRDetectBranch + 1);
-   Answer[1] = Type;
    return true;
 }
-
-static const uint16_t WheelsTRDetected[] PROGMEM =
-{
-   0xad, WHEELS_ANY, WHEELS_ANY, 0xc9, 0x08, 0xf0, WHEELS_ANY, 0x20, WHEELS_ANY, WHEELS_ANY, 0x30, 0x0f,
-};
 
 // Where record Record of Toolbox starts
 FLASHMEM static bool WheelsToolboxRecord(struct GeosDisk *Disk, uint8_t Record, uint8_t *Track, uint8_t *Sector)
@@ -198,13 +204,10 @@ FLASHMEM static bool WheelsPrepareToolbox(struct GeosDisk *Disk, uint8_t *Scratc
    const char *Name = PSTR("Toolbox");
    uint8_t Track, Sector, *Driver;
    uint32_t Length;
+   bool Redetects;
 
    *Changed = false;
    if (!GeosCheckDisk(Disk)) return false;
-   if (Drive->Type == WHEELS_TYPE_NATIVE && Disk->Image.tracks > WHEELS_NATIVE_TRACKS)
-   {
-      return GeosFail(Disk, PSTR("Wheels' driver takes a native partition of up to\r\n15 tracks (960 KB)"));
-   }
    if (!WheelsToolboxRecord(Disk, Drive->Record, &Track, &Sector)) return false;
    if (!GeosReadChain(Disk, Track, Sector, Name, Scratch, Capacity, &Length)) return false;
    if (!WheelsIsDriverOf(Drive, Scratch, Length)) return GeosFail(Disk, PSTR("Toolbox's disk driver is not one the TR knows"));
@@ -219,8 +222,8 @@ FLASHMEM static bool WheelsPrepareToolbox(struct GeosDisk *Disk, uint8_t *Scratc
 
    if (!WheelsToolboxRecord(Disk, WHEELS_PROBE_RECORD, &Track, &Sector)) return false;
    if (!GeosReadChain(Disk, Track, Sector, Name, Scratch, Capacity, &Length)) return false;
-   if (WHEELS_FIND(Scratch, Length, WheelsTRDetected)) return true;
-   if (!WheelsReplaceDetection(Scratch, Length, Drive->Type)) return GeosFail(Disk, PSTR("Toolbox's drive detection is not one the TR knows"));
+   if (!WheelsReplaceDetection(Scratch, Length, Drive->Type, &Redetects)) return GeosFail(Disk, PSTR("Toolbox's drive detection is not one the TR knows"));
+   if (!Redetects) return true;
    if (!GeosRewriteChain(Disk, Track, Sector, Scratch)) return false;
    *Changed = true;
    return true;

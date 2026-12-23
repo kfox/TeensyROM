@@ -73,7 +73,7 @@ If GEOS 128 can't start, the TeensyROM stays at the menu and shows one of these:
 | GEOS 128 needs a C128 | The TeensyROM is in a C64. |
 | GEOS 128 starts from your boot disk image on the SD card. Insert the card. | No SD card was found. |
 | Copy your GEOS 128 boot disk image (.D81) to /GEOS128 on the SD card, then select this again. | There is no `/GEOS128` folder, or no D81 in it holds `128 DESKTOP`. |
-| `<name>`: not a D64, D71 or D81 without error bytes | The file's size is not that of a disk image (a D81 is 819,200 bytes). |
+| `<name>`: not a D64, D71, D81 or DNP image | The file's size is not that of a disk image (a D81 is 819,200 bytes, or 822,400 with error bytes). |
 | `<name>`: (other reason) | The image could not be read, or its directory is damaged. |
 | Could not add the mouse driver to a copy of `<name>`: the disk is full | No room for the driver. Free some space on your original image, or use another one. "the directory is full" is the same for directory entries. |
 | Could not add the mouse driver to a copy of `<name>`: the SD card could not be written | The copy could not be written to the SD card. |

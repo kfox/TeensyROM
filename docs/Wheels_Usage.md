@@ -25,7 +25,7 @@ python3 tools/geos/wheelsdisk.py WHEELS128.D81 master.d71
 
 * Copy the D81 to `/WHEELS64` or `/WHEELS128`, under any file name ending in `.D81`. Don't end the name in `-TR`: that name is kept for the copy described below, and is skipped.
 * The image must hold `Toolbox 64` and `SYSTEM1`, or `Toolbox 128` and `128SYSTEM1`.
-* If the folder holds more than one Wheels disk, the first one found is used. Only the first 8 `.D81` files in the folder are checked.
+* If the folder holds more than one Wheels disk, the first one found is used. Only the first 8 `.D81` and `.DNP` files in the folder are checked.
 * The first launch makes a copy with `-TR` added to the name, sets it up for the TeensyROM, and starts from it. Wheels saves to that copy and your original is not changed. To start over, delete the `-TR` copy.
 
 ### A CMD native partition
@@ -54,8 +54,8 @@ Wheels needs a RAM expansion, and uses whichever the TeensyROM gives it. The **S
 Each is loaded from the SD card at launch and saved with the Alt button as for GEOS. See [RAM expansion in the GEOS 64 guide](GEOS64_Usage.md#ram-expansion-georam-or-reu).
 
 ## Drives
-* The TeensyROM's disk is drive A, at device 8. Toolbox shows it as a CBM 1581.
-* Toolbox looks for 1541, 1571 and CMD drives at the other devices as it always did. It reports a real 1581 as no drive, because the TeensyROM's driver has the place of Wheels' own 1581 driver.
+* The TeensyROM's disk is drive A, at device 8. Toolbox shows a D81 as a CBM 1581, and a `.dnp` as a native partition.
+* Toolbox looks for 1541, 1571 and CMD drives at the other devices as it always did. It reports a real 1581 as no drive, because on a D81 the TeensyROM's driver has the place of Wheels' own 1581 driver.
 
 ## Date and time
 Wheels starts with the date and time of the TeensyROM's real-time clock. See [Date and time in the GEOS 64 guide](GEOS64_Usage.md#date-and-time).
@@ -66,8 +66,9 @@ The messages are those of [GEOS 64](GEOS64_Usage.md#messages), with the Wheels f
 | Message | Meaning |
 |--|--|
 | Wheels 128 needs a C128 | The TeensyROM is in a C64. |
+| this native partition has 16 tracks, and the most is 15 | The `.dnp` is too large for the Wheels driver the TeensyROM uses. Nothing was copied. Make a smaller one, or use a D81. If the message names a `-TR` file, delete that file. |
 | `<name>-TR.D81` has no desktop; remove it to start over | The `-TR` copy has lost its Toolbox. Delete it. |
-| `<name>-TR.D81`: Toolbox is not one the TR knows | This Toolbox is not from a version of Wheels the TeensyROM can start. The same goes for "Toolbox's 1581 driver" and "Toolbox's drive detection". |
+| `<name>-TR.D81`: Toolbox is not one the TR knows | This Toolbox is not from a version of Wheels the TeensyROM can start. The same goes for "Toolbox's disk driver" and "Toolbox's drive detection". |
 
  <br>
 

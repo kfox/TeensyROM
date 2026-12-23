@@ -33,7 +33,6 @@ struct GeosLauncher
    const char *Title, *Folder;
    enum GeosMachine Machine;
    struct GeosTarget Target;
-   bool NativePartitions;   // starts from a .dnp as well as a D81
 };
 
 static const struct GeosDiskDriver TRDiskDriver64 PROGMEM =
@@ -62,7 +61,7 @@ static const struct GeosLauncher Geos64Launcher PROGMEM =
    { Geos64DeskTopName, TRMouse64Name, TRMouse64Code, TRMouse64Info, sizeof TRMouse64Code, GEOS_INPUT_64,
      Geos64BootFile, GEOS64_BOOT_ENTRY, &TRDiskDriver64,
      Geos64ClockRuns, sizeof Geos64ClockRuns / sizeof Geos64ClockRuns[0], 0, Geos64ConfigureName,
-     GeosPrepareConfigure, GeosPlaceDriver, 0 }, false,
+     GeosPrepareConfigure, GeosPlaceDriver, 0, 0 },
 };
 
 static const char Geos128Title[] PROGMEM = "GEOS 128";
@@ -76,7 +75,7 @@ static const struct GeosLauncher Geos128Launcher PROGMEM =
    { Geos128DeskTopName, TRMouse128Name, TRMouse128Code, TRMouse128Info, sizeof TRMouse128Code, GEOS_INPUT_128,
      Geos128BootFile, GEOS128_BOOT_ENTRY, &TRDiskDriver128,
      Geos128ClockRuns, sizeof Geos128ClockRuns / sizeof Geos128ClockRuns[0], GEOS128_RESET_KEY,
-     Geos128ConfigureName, GeosPrepareConfigure, GeosPlaceDriver, GEOS128_BANK_1_IO }, false,
+     Geos128ConfigureName, GeosPrepareConfigure, GeosPlaceDriver, GEOS128_BANK_1_IO, 0 },
 };
 
 static const struct GeosDiskDriver TRDiskDriverWheels64 PROGMEM =
@@ -104,7 +103,7 @@ static const struct GeosLauncher Wheels64Launcher PROGMEM =
    { Wheels64DeskTopName, TRMouse64Name, TRMouse64Code, TRMouse64Info, sizeof TRMouse64Code, GEOS_INPUT_64,
      Wheels64BootFile, WHEELS64_BOOT_ENTRY, &TRDiskDriverWheels64,
      Wheels64ClockRuns, sizeof Wheels64ClockRuns / sizeof Wheels64ClockRuns[0], 0, NULL,
-     WheelsPrepareToolbox, WheelsPlaceDriver, 0 }, true,
+     WheelsPrepareToolbox, WheelsPlaceDriver, 0, WHEELS_NATIVE_TRACKS },
 };
 
 static const char Wheels128Title[] PROGMEM = "Wheels 128";
@@ -118,5 +117,5 @@ static const struct GeosLauncher Wheels128Launcher PROGMEM =
    { Wheels128DeskTopName, TRMouse128Name, TRMouse128Code, TRMouse128Info, sizeof TRMouse128Code, GEOS_INPUT_128,
      Wheels128BootFile, WHEELS128_BOOT_ENTRY, &TRDiskDriverWheels128,
      Wheels128ClockRuns, sizeof Wheels128ClockRuns / sizeof Wheels128ClockRuns[0], GEOS128_RESET_KEY, NULL,
-     WheelsPrepareToolbox, WheelsPlaceDriver, GEOS128_BANK_0_IO }, true,
+     WheelsPrepareToolbox, WheelsPlaceDriver, GEOS128_BANK_0_IO, WHEELS_NATIVE_TRACKS },
 };
