@@ -60,7 +60,7 @@ int main(int argc, char **argv)
    Image.Read = ReadAt;
    Image.Write = WriteAt;
    Image.Flush = FlushAll;
-   TRBlockImageOpen(&Image, Size);
+   TRBlockImageOpen(&Image, Size, argv[1]);
    FlushFails = argc >= 4 && !strcmp(argv[3], "flushfails");
    Backend = TRBlockImageBackend(&Image);
    if (argc >= 4 && !strncmp(argv[3], "boot=", 5))

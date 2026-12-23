@@ -35,7 +35,7 @@ With an output name ending in `.dnp`, `wheelsdisk.py` puts the same files in a C
 python3 tools/geos/wheelsdisk.py WHEELS128.DNP master.d71
 ```
 
-The TeensyROM does not start Wheels from one: it is for drives and programs that mount `.dnp` images.
+That one is for drives and programs that mount `.dnp` images. The TeensyROM starts Wheels only from a partition of up to 15 tracks (960 KB), which is as much as the Wheels driver it uses can keep track of; put it in the same folder as a D81. Toolbox shows it as a native partition.
 
 ### If you don't have Wheels
 Wheels is no longer sold, and [Click Here Software's site](https://cbmfiles.com) lists it as coming soon. These pages are not the TeensyROM project's, which has no part in the files there:

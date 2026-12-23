@@ -10,7 +10,7 @@
 #define GEOS_EXT_LENGTH    4
 #define GEOS_MAX_IMAGES    8
 
-// Only the D81 image, with the deskTop and the applications on one disk, is supported
+// Only an image with the deskTop and the applications on one disk is supported: a D81, or for Wheels a native partition
 #define GEOS_IMAGE_EXTENSION ".d81"
 
 FLASHMEM static bool GeosFileRead(void *Context, uint32_t Offset, uint8_t *Block)
@@ -25,21 +25,23 @@ FLASHMEM static bool GeosFileWrite(void *Context, uint32_t Offset, const uint8_t
    return Image->seek(Offset) && Image->write(Block, GEOS_SECTOR_SIZE) == GEOS_SECTOR_SIZE;
 }
 
-FLASHMEM static void GeosDiskOn(const struct GeosLauncher *Launcher, File *Image, struct GeosDisk *Disk)
+FLASHMEM static void GeosDiskOn(const struct GeosLauncher *Launcher, File *Image, const char *Name, struct GeosDisk *Disk)
 {
    memset(Disk, 0, sizeof *Disk);
    Disk->Target = &Launcher->Target;
    Disk->Context = Image;
    Disk->Read = GeosFileRead;
    Disk->Write = GeosFileWrite;
-   GeosDiskOpen(Disk, Image->size());
+   GeosDiskOpen(Disk, Image->size(), Name);
 }
 
-FLASHMEM static bool GeosHasImageExtension(const char *Name)
+FLASHMEM static bool GeosHasImageExtension(const struct GeosLauncher *Launcher, const char *Name)
 {
    size_t Length = strlen(Name);
+   const char *Extension = Name + Length - GEOS_EXT_LENGTH;
 
-   return Length > GEOS_EXT_LENGTH && !strcasecmp(Name + Length - GEOS_EXT_LENGTH, GEOS_IMAGE_EXTENSION);
+   if (Length <= GEOS_EXT_LENGTH) return false;
+   return !strcasecmp(Extension, GEOS_IMAGE_EXTENSION) || (Launcher->NativePartitions && !strcasecmp(Extension, DNP_EXTENSION));
 }
 
 FLASHMEM static bool GeosIsPatchedCopy(const char *Name)
@@ -69,7 +71,7 @@ FLASHMEM static uint8_t GeosListImages(const struct GeosLauncher *Launcher, char
    for (File Entry = Dir.openNextFile(); Entry && Count < GEOS_MAX_IMAGES; Entry = Dir.openNextFile())
    {
       const char *Name = Entry.name();
-      if (Entry.isDirectory() || IsDotfile(Name) || !GeosHasImageExtension(Name) || GeosIsPatchedCopy(Name)) continue;
+      if (Entry.isDirectory() || IsDotfile(Name) || !GeosHasImageExtension(Launcher, Name) || GeosIsPatchedCopy(Name)) continue;
       if (strlen(Name) >= MaxItemNameLength) continue;
       strcpy(Names[Count++], Name);
    }
@@ -89,7 +91,7 @@ FLASHMEM static bool GeosInspectFile(const struct GeosLauncher *Launcher, const 
       if (Error) snprintf(Error, ErrorSize, PSTR("the image could not be opened"));
       return false;
    }
-   GeosDiskOn(Launcher, &Image, &Disk);
+   GeosDiskOn(Launcher, &Image, Path, &Disk);
    Inspected = GeosInspect(&Disk, Found);
    if (!Inspected && Error) snprintf(Error, ErrorSize, PSTR("%s"), Disk.Error);
    Image.close();
@@ -128,7 +130,7 @@ FLASHMEM static struct GeosDate GeosToday()
    return (struct GeosDate){ (uint8_t)(tmYearToCalendar(Now.Year) % 100), Now.Month, Now.Day, Now.Hour, Now.Minute, Now.Second };
 }
 
-FLASHMEM static bool GeosPatchFile(const struct GeosLauncher *Launcher, const char *Path, char *Error, size_t ErrorSize)
+FLASHMEM static bool GeosPatchFile(const struct GeosLauncher *Launcher, const char *Path, const char *Name, char *Error, size_t ErrorSize)
 {
    File Image = SD.open(Path, FILE_WRITE_BEGIN);
    struct GeosDisk Disk;
@@ -140,7 +142,7 @@ FLASHMEM static bool GeosPatchFile(const struct GeosLauncher *Launcher, const ch
       snprintf(Error, ErrorSize, PSTR("the image could not be opened"));
       return false;
    }
-   GeosDiskOn(Launcher, &Image, &Disk);
+   GeosDiskOn(Launcher, &Image, Name, &Disk);
    Patched = GeosInstallDriver(&Disk, &Today);
    if (!Patched) snprintf(Error, ErrorSize, PSTR("%s"), Disk.Error);
    Image.close();
@@ -178,7 +180,7 @@ FLASHMEM static bool GeosPatchCopy(const struct GeosLauncher *Launcher, const ch
    GeosPath(Temp, sizeof Temp, Launcher, GEOS_TEMP_NAME);
    GeosBackupPath(Backup, sizeof Backup, Copy);
    if (Replacing) SD.remove(Backup);
-   if (GeosCopyFile(Source, Temp) && (!Patch || GeosPatchFile(Launcher, Temp, Error, sizeof Error)) &&
+   if (GeosCopyFile(Source, Temp) && (!Patch || GeosPatchFile(Launcher, Temp, Name, Error, sizeof Error)) &&
        (!Replacing || SD.rename(Copy, Backup)))
    {
       if (SD.rename(Temp, Copy))
@@ -293,7 +295,7 @@ FLASHMEM static bool GeosStart(const struct GeosLauncher *Launcher, const char *
       SendMsgPrintfln(PSTR("%s\r\ncould not be opened"), Name);
       return false;
    }
-   GeosDiskOn(Launcher, &Image, &Disk);
+   GeosDiskOn(Launcher, &Image, Name, &Disk);
    Built = GeosRefreshDriver(&Disk, &Changed) && Launcher->Target.PrepareDisk(&Disk, RAM_Image, RAM_ImageSize, &Changed) &&
            (Launcher->Machine == GeosC128
          ? GeosBuildC128Boot(&Disk, &Now, GeosIOHandler() == IOH_GeoRAM ? GEOS_REGS_BESIDE_GEORAM : GEOS_REGS_BESIDE_REU, RAM_Image, RAM_ImageSize, &Boot, &Length, &ClockSet)

@@ -905,11 +905,11 @@ for (const [version, target] of Object.entries(WHEELS)) {
         return launch(wheelsDisk(target, { records }).disk, [], version);
       };
       for (const [why, change, error] of [
-        ['record 4 a 1571 driver', (r) => (r[4][TYPE_BYTE] = 2), /1581 driver is not one the TR knows/],
-        ['no turbo code', (r) => r[4].fill(0xea, WHEELS_RELEASE - DRIVER_AREA), /1581 driver is not one the TR knows/],
-        ['another ExitTurbo', (r) => (r[4][WHEELS_EXIT_TURBO - DRIVER_AREA] = 0xea), /1581 driver is not one the TR knows/],
-        ['ExitTurbo leaving through code outside the driver', (r) => r[4].writeUInt16LE(0x8000, WHEELS_EXIT_TURBO - DRIVER_AREA + 3), /1581 driver is not one the TR knows/],
-        ['turbo code too short for the TR code', (r) => (r[4] = r[4].subarray(0, WHEELS_RELEASE - DRIVER_AREA + 100)), /1581 driver is not one the TR knows/],
+        ['record 4 a 1571 driver', (r) => (r[4][TYPE_BYTE] = 2), /disk driver is not one the TR knows/],
+        ['no turbo code', (r) => r[4].fill(0xea, WHEELS_RELEASE - DRIVER_AREA), /disk driver is not one the TR knows/],
+        ['another ExitTurbo', (r) => (r[4][WHEELS_EXIT_TURBO - DRIVER_AREA] = 0xea), /disk driver is not one the TR knows/],
+        ['ExitTurbo leaving through code outside the driver', (r) => r[4].writeUInt16LE(0x8000, WHEELS_EXIT_TURBO - DRIVER_AREA + 3), /disk driver is not one the TR knows/],
+        ['turbo code too short for the TR code', (r) => (r[4] = r[4].subarray(0, WHEELS_RELEASE - DRIVER_AREA + 100)), /disk driver is not one the TR knows/],
         ['no record 4', (r) => (r.length = 4), /Toolbox is not one the TR knows/],
         ['no 1581 answer in reach of the detection', (r) => r[0].fill(0xea, WHEELS_DETECT_AT + 36), /detection is not one the TR knows/],
         ['no detection', (r) => r[0].fill(0xea), /detection is not one the TR knows/],

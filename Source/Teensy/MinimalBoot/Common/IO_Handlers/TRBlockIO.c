@@ -50,7 +50,7 @@ FLASHMEM static bool TRBlockOpen()
    TRBlockImg.Read = TRBlockFileRead;
    TRBlockImg.Write = TRBlockFileWrite;
    TRBlockImg.Flush = TRBlockFileFlush;
-   if (!TRBlockImageOpen(&TRBlockImg, Size))
+   if (!TRBlockImageOpen(&TRBlockImg, Size, TRBlockPath))
    {
       TRBlockFile.close();
       return false;

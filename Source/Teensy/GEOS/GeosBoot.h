@@ -71,12 +71,9 @@ FLASHMEM static bool GeosIsJumpSlot(const uint8_t *Slot)
    return Slot[0] == GEOS_JUMP_OPCODE && GeosInDriverArea(GeosWord(Slot + 1));
 }
 
-// Whether a stock disk driver's tables start here: the vectors and the jump slots all point into the driver, and
-// the type byte names a 1541, 1571 or 1581
-FLASHMEM static bool GeosIsDriverAt(const uint8_t *At)
+// Whether a stock disk driver's tables start here: the vectors and the jump slots all point into the driver
+FLASHMEM static bool GeosHasDriverTables(const uint8_t *At)
 {
-   uint8_t Type = At[GEOS_TYPE_BYTE];
-
    for (int i = 0; i < GEOS_VECTOR_WORDS; i++)
    {
       if (!GeosInDriverArea(GeosWord(At + 2 * i))) return false;
@@ -85,15 +82,23 @@ FLASHMEM static bool GeosIsDriverAt(const uint8_t *At)
    {
       if (!GeosIsJumpSlot(At + GEOS_JUMP_SLOTS + 3 * i)) return false;
    }
-   return Type >= 1 && Type <= 3;
+   return true;
 }
 
-// Offset of the stock driver's image in a boot file, or -1
-static int32_t GeosFindDriver(const uint8_t *Data, uint32_t Size)
+// Whether the driver is also that of a 1541, 1571 or 1581
+FLASHMEM static bool GeosIsDriverAt(const uint8_t *At)
+{
+   uint8_t Type = At[GEOS_TYPE_BYTE];
+
+   return Type >= 1 && Type <= 3 && GeosHasDriverTables(At);
+}
+
+// Offset of the first driver IsDriver knows in a boot file, or -1
+static int32_t GeosFindDriver(const uint8_t *Data, uint32_t Size, bool (*IsDriver)(const uint8_t *At))
 {
    for (uint32_t At = 0; At + GEOS_DRIVER_SIZE <= Size; At++)
    {
-      if (GeosIsDriverAt(Data + At)) return At;
+      if (IsDriver(Data + At)) return At;
    }
    return -1;
 }
@@ -423,7 +428,7 @@ static bool GeosBreakResetKey(struct GeosDisk *Disk, uint8_t *Image, uint32_t Le
 
 FLASHMEM static bool GeosPlaceDriver(struct GeosDisk *Disk, uint8_t *Image, uint32_t Length, uint32_t Capacity)
 {
-   int32_t Driver = GeosFindDriver(Image + 2, Length - 2);
+   int32_t Driver = GeosFindDriver(Image + 2, Length - 2, GeosIsDriverAt);
 
    (void)Capacity;
    if (Driver >= 0 && GeosReplaceTransport(Image + 2 + Driver, Disk->Target->DiskDriver)) return true;

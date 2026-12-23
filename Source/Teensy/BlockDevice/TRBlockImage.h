@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A CBM disk image (D64, D71, D81) as the block device's backend: the track and sector the driver
+// A CBM disk image (D64, D71, D81, DNP) as the block device's backend: the track and sector the driver
 // sends become an offset in the image file, by the shared engine's geometry (docs/Architecture/Disk-Images.md).
 #pragma once
 #include "../DiskImage/DiskImage.h"
@@ -33,9 +33,9 @@ FLASHMEM static int TRBlockImageSectorWrite(void *Context, uint8_t Track, uint8_
 
 // An error table (one byte per sector after the data) is left unread: a GEOS driver has no status for a
 // sector marked bad, so it gets the sector's bytes, as a drive that read it anyway would give them.
-FLASHMEM static bool TRBlockImageOpen(struct TRBlockImage *Image, uint64_t Size)
+FLASHMEM static bool TRBlockImageOpen(struct TRBlockImage *Image, uint64_t Size, const char *Name)
 {
-   Image->Open = Size <= SIZE_MAX && !d64_open_exact(&Image->Disk, TRBlockImageSectorRead, Image, (size_t)Size);
+   Image->Open = !DiskImageOpen(&Image->Disk, TRBlockImageSectorRead, Image, Size, Name);
    if (Image->Open && Image->Writable) Image->Disk.write = TRBlockImageSectorWrite;
    return Image->Open;
 }

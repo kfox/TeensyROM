@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // What Wheels needs beyond GEOS to start from the TR. Its system files carry the 1541 or 1571 driver of the disk they
-// shipped on, and Toolbox holds a driver for every drive: the 1581's gets the TR's transport, and both Toolbox and
-// the boot file use that one.
+// shipped on, and Toolbox holds a driver for every drive: the 1581's gets the TR's transport, or on a native partition
+// that of a drive with native partitions, and both Toolbox and the boot file use that one.
 #pragma once
 #include "GeosBoot.h"
 
 #define WHEELS_PROBE_RECORD  0
-#define WHEELS_DRIVER_RECORD 4
 #define WHEELS_TYPE_1581     3
+#define WHEELS_TYPE_NATIVE   4
+#define WHEELS_NATIVE_TRACKS 15      // its native driver holds the BAM's first two sectors only and takes them for the rest
 #define WHEELS_ANY           0x100
 #define WHEELS_RTS           0x60
 
@@ -53,6 +54,16 @@ static const uint8_t WheelsTRDetect[] PROGMEM =
 };
 enum WheelsTRDetectAt { TRDetectDevice = 1, TRDetectBranch = 6, TRDetectListen = 8, TRDetectCmd = 16, TRDetect1541 = 21 };
 static const uint8_t WheelsIs1581[] PROGMEM = { 0xa9, WHEELS_TYPE_1581, 0x60 };
+static const uint8_t WheelsIsNative[] PROGMEM = { 0xa9, WHEELS_TYPE_NATIVE, 0x60 };
+
+// The drive the TR is to Wheels: what the detection answers for it, and the record of Toolbox with its driver
+struct WheelsDrive { uint8_t Type, Record; };
+static const struct WheelsDrive Wheels1581 PROGMEM = { WHEELS_TYPE_1581, 4 }, WheelsNative PROGMEM = { WHEELS_TYPE_NATIVE, 15 };
+
+FLASHMEM static const struct WheelsDrive *WheelsDriveOf(const struct GeosDisk *Disk)
+{
+   return Disk->Image.fmt == D64_FMT_DNP ? &WheelsNative : &Wheels1581;
+}
 
 FLASHMEM static bool WheelsMatches(const uint8_t *At, const uint16_t *Pattern, uint32_t Count)
 {
@@ -78,9 +89,9 @@ FLASHMEM static uint8_t *WheelsFindOnce(uint8_t *Body, uint32_t Length, const ui
 }
 #define WHEELS_FIND(Body, Length, Pattern) WheelsFindOnce(Body, Length, Pattern, sizeof Pattern / sizeof Pattern[0])
 
-FLASHMEM static bool WheelsIs1581Driver(const uint8_t *Driver, uint32_t Length)
+FLASHMEM static bool WheelsIsDriverOf(const struct WheelsDrive *Drive, const uint8_t *Driver, uint32_t Length)
 {
-   return Length > GEOS_TYPE_BYTE && Length <= GEOS_DRIVER_SIZE && GeosIsDriverAt(Driver) && Driver[GEOS_TYPE_BYTE] == WHEELS_TYPE_1581;
+   return Length > GEOS_TYPE_BYTE && Length <= GEOS_DRIVER_SIZE && GeosHasDriverTables(Driver) && Driver[GEOS_TYPE_BYTE] == Drive->Type;
 }
 
 FLASHMEM static bool WheelsHasTransport(const uint8_t *Driver, const struct GeosDiskDriver *With)
@@ -125,19 +136,20 @@ FLASHMEM static bool WheelsReplaceTransport(uint8_t *Driver, uint32_t Length, co
    return true;
 }
 
-// Where in the detection the branch to "lda #3 : rts" of its 1581 test lands, or NULL if it cannot reach one
+// Where in the detection the branch to "lda #3 : rts" of its 1581 test lands, or NULL if it cannot reach one.
+// A copy set up for a native partition already has its answer there.
 FLASHMEM static uint8_t *WheelsFind1581Answer(uint8_t *Detect, const uint8_t *End)
 {
    const uint8_t *Reach = Detect + TRDetectBranch + 1 + 127;
 
    for (uint8_t *At = Detect + sizeof WheelsTRDetect; At + sizeof WheelsIs1581 <= End && At <= Reach; At++)
    {
-      if (!memcmp(At, WheelsIs1581, sizeof WheelsIs1581)) return At;
+      if (!memcmp(At, WheelsIs1581, sizeof WheelsIs1581) || !memcmp(At, WheelsIsNative, sizeof WheelsIsNative)) return At;
    }
    return NULL;
 }
 
-FLASHMEM static bool WheelsReplaceDetection(uint8_t *Body, uint32_t Length)
+FLASHMEM static bool WheelsReplaceDetection(uint8_t *Body, uint32_t Length, uint8_t Type)
 {
    uint8_t *At = WHEELS_FIND(Body, Length, WheelsDetect), *Answer;
    uint16_t Device, Listen, Cmd, Is1541;
@@ -153,6 +165,7 @@ FLASHMEM static bool WheelsReplaceDetection(uint8_t *Body, uint32_t Length)
    GeosPutWord(At + TRDetectCmd, Cmd);
    GeosPutWord(At + TRDetect1541, Is1541);
    At[TRDetectBranch] = Answer - (At + TRDetectBranch + 1);
+   Answer[1] = Type;
    return true;
 }
 
@@ -176,23 +189,28 @@ FLASHMEM static bool WheelsToolboxRecord(struct GeosDisk *Disk, uint8_t Record, 
    return *Track || GeosFail(Disk, PSTR("Toolbox is not one the TR knows"));
 }
 
-// Gives the copy's Toolbox the TR's drive: the transport in its 1581 driver, then the answer its detection gives.
+// Gives the copy's Toolbox the TR's drive: the transport in the driver, then the answer its detection gives.
 // A write cut short is made good the next time.
 FLASHMEM static bool WheelsPrepareToolbox(struct GeosDisk *Disk, uint8_t *Scratch, uint32_t Capacity, bool *Changed)
 {
    const struct GeosDiskDriver *With = Disk->Target->DiskDriver;
+   const struct WheelsDrive *Drive = WheelsDriveOf(Disk);
    const char *Name = PSTR("Toolbox");
    uint8_t Track, Sector, *Driver;
    uint32_t Length;
 
    *Changed = false;
    if (!GeosCheckDisk(Disk)) return false;
-   if (!WheelsToolboxRecord(Disk, WHEELS_DRIVER_RECORD, &Track, &Sector)) return false;
+   if (Drive->Type == WHEELS_TYPE_NATIVE && Disk->Image.tracks > WHEELS_NATIVE_TRACKS)
+   {
+      return GeosFail(Disk, PSTR("Wheels' driver takes a native partition of up to\r\n15 tracks (960 KB)"));
+   }
+   if (!WheelsToolboxRecord(Disk, Drive->Record, &Track, &Sector)) return false;
    if (!GeosReadChain(Disk, Track, Sector, Name, Scratch, Capacity, &Length)) return false;
-   if (!WheelsIs1581Driver(Scratch, Length)) return GeosFail(Disk, PSTR("Toolbox's 1581 driver is not one the TR knows"));
+   if (!WheelsIsDriverOf(Drive, Scratch, Length)) return GeosFail(Disk, PSTR("Toolbox's disk driver is not one the TR knows"));
    Driver = Scratch + Length;
    memcpy(Driver, Scratch, Length);
-   if (!WheelsReplaceTransport(Driver, Length, With)) return GeosFail(Disk, PSTR("Toolbox's 1581 driver is not one the TR knows"));
+   if (!WheelsReplaceTransport(Driver, Length, With)) return GeosFail(Disk, PSTR("Toolbox's disk driver is not one the TR knows"));
    if (memcmp(Driver, Scratch, Length))
    {
       if (!GeosRewriteChain(Disk, Track, Sector, Driver)) return false;
@@ -202,23 +220,23 @@ FLASHMEM static bool WheelsPrepareToolbox(struct GeosDisk *Disk, uint8_t *Scratc
    if (!WheelsToolboxRecord(Disk, WHEELS_PROBE_RECORD, &Track, &Sector)) return false;
    if (!GeosReadChain(Disk, Track, Sector, Name, Scratch, Capacity, &Length)) return false;
    if (WHEELS_FIND(Scratch, Length, WheelsTRDetected)) return true;
-   if (!WheelsReplaceDetection(Scratch, Length)) return GeosFail(Disk, PSTR("Toolbox's drive detection is not one the TR knows"));
+   if (!WheelsReplaceDetection(Scratch, Length, Drive->Type)) return GeosFail(Disk, PSTR("Toolbox's drive detection is not one the TR knows"));
    if (!GeosRewriteChain(Disk, Track, Sector, Scratch)) return false;
    *Changed = true;
    return true;
 }
 
-// Puts the 1581 driver WheelsPrepareToolbox set up where the boot file keeps the driver of the drive it shipped for
+// Puts the driver WheelsPrepareToolbox set up where the boot file keeps the driver of the drive it shipped for
 FLASHMEM static bool WheelsPlaceDriver(struct GeosDisk *Disk, uint8_t *Image, uint32_t Length, uint32_t Capacity)
 {
-   int32_t At = GeosFindDriver(Image + 2, Length - 2);
+   int32_t At = GeosFindDriver(Image + 2, Length - 2, GeosHasDriverTables);   // Wheels saves that of whatever drive it was set up on
    uint8_t Track, Sector;
    uint32_t DriverLength;
 
    if (At < 0) return GeosFail(Disk, PSTR("the boot file's disk driver is not one the TR can replace"));
-   if (!WheelsToolboxRecord(Disk, WHEELS_DRIVER_RECORD, &Track, &Sector)) return false;
+   if (!WheelsToolboxRecord(Disk, WheelsDriveOf(Disk)->Record, &Track, &Sector)) return false;
    if (!GeosReadChain(Disk, Track, Sector, PSTR("Toolbox"), Image + Length, Capacity - Length, &DriverLength)) return false;
-   if (!WheelsIs1581Driver(Image + Length, DriverLength)) return GeosFail(Disk, PSTR("Toolbox's 1581 driver is not one the TR knows"));
+   if (!WheelsIsDriverOf(WheelsDriveOf(Disk), Image + Length, DriverLength)) return GeosFail(Disk, PSTR("Toolbox's disk driver is not one the TR knows"));
    memset(Image + 2 + At, 0, GEOS_DRIVER_SIZE);
    memcpy(Image + 2 + At, Image + Length, DriverLength);
    return true;

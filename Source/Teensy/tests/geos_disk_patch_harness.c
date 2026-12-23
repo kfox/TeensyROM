@@ -58,7 +58,7 @@ int main(int argc, char **argv)
    Disk.Context = Image;
    Disk.Read = ReadBlock;
    Disk.Write = WriteBlock;
-   GeosDiskOpen(&Disk, Size);
+   GeosDiskOpen(&Disk, Size, "");
    if (Inspecting) return Inspect(&Disk);
    if (!GeosInstallDriver(&Disk, &Date))
    {

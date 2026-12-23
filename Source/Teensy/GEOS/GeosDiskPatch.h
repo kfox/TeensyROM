@@ -110,16 +110,17 @@ FLASHMEM static int GeosSectorWrite(void *Context, uint8_t Track, uint8_t Sector
    return -1;
 }
 
-FLASHMEM static bool GeosDiskOpen(struct GeosDisk *Disk, uint64_t Size)
+FLASHMEM static bool GeosDiskOpen(struct GeosDisk *Disk, uint64_t Size, const char *Name)
 {
    Disk->Error[0] = 0;
-   Disk->Open = Size <= SIZE_MAX && !d64_open_exact(&Disk->Image, GeosSectorRead, Disk, (size_t)Size);
+   Disk->Open = !DiskImageOpen(&Disk->Image, GeosSectorRead, Disk, Size, Name);
    if (Disk->Open && Disk->Write) Disk->Image.write = GeosSectorWrite;
    return Disk->Open;
 }
 
 FLASHMEM static uint8_t GeosDirTrack(const struct GeosDisk *Disk)
 {
+   if (Disk->Image.fmt == D64_FMT_DNP) return 1;
    return Disk->Image.fmt == D64_FMT_D81 ? 40 : 18;
 }
 
@@ -134,7 +135,7 @@ FLASHMEM static bool GeosCheckDisk(struct GeosDisk *Disk)
    {
       return GeosFail(Disk, PSTR("the GEOS target's names or driver do not fit a directory entry"));
    }
-   if (!Disk->Open) return GeosFail(Disk, PSTR("not a D64, D71 or D81 image"));
+   if (!Disk->Open) return GeosFail(Disk, PSTR("not a D64, D71, D81 or DNP image"));
    if (d64_block_read(&Disk->Image, GeosDirTrack(Disk), 0, Header)) return GeosFailed(Disk, PSTR("the image could not be read"));
    if (Disk->Image.fmt == D64_FMT_D71 && !(Header[3] & D71_DOUBLE_SIDED))
    {

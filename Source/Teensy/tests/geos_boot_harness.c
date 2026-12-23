@@ -9,7 +9,7 @@
 
 #include "../GEOS/GeosTargets.h"
 
-#define MAX_IMAGE 822400
+#define MAX_IMAGE (255 * 65536)
 #define MAX_PRG   (128 * 1024)
 
 static uint8_t Image[MAX_IMAGE + 1], Prg[MAX_PRG];
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
    Disk.Context = Image;
    Disk.Read = ReadBlock;
    Disk.Write = WriteBlock;
-   GeosDiskOpen(&Disk, Size);
+   GeosDiskOpen(&Disk, Size, argv[2]);
    Built = GeosRefreshDriver(&Disk, &Refreshed) && Disk.Target->PrepareDisk(&Disk, Prg, sizeof Prg, &Changed) && (Is128 ? GeosBuildC128Boot(&Disk, &Now, RegsPage ? (uint8_t)strtol(RegsPage, NULL, 16) : GEOS_REGS_BESIDE_GEORAM,
                                      Prg, sizeof Prg, &Boot, &BootSize, &ClockSet)
                  : GeosBuildBootPrg(&Disk, &Now, Prg, sizeof Prg, &Length, &ClockSet));
