@@ -402,6 +402,13 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
          break;
    #endif
    
+   // D
+   #ifdef Dbg_SerDNP
+      case 'D': //work on a CMD native partition on the SD card
+         DnpTest();
+         break;
+   #endif
+
    // m, p, k, r, s
    #ifdef Dbg_SerSwift
       case 'm':      
@@ -1112,6 +1119,121 @@ FLASHMEM void DiscardCmdInput(uint32_t Owed, uint32_t Began, uint32_t Bytes)
       if (CmdChannel->available()) { CmdChannel->read(); Owed--; Quiet = millis(); }
       else CmdInputPoll();
 }
+
+#ifdef Dbg_SerDNP
+#define DNP_TEST_FILE  "/DNPTEST/T.DNP"
+#define DNP_TEST_BYTES 100000
+
+static FsFile DnpTestFile;
+static uint32_t DnpTestStart;
+
+FLASHMEM static int DnpTestRead(void *Context, uint8_t Track, uint8_t Sector, uint8_t *Block)
+{
+   d64_t *Disk = (d64_t *)Context;
+   return DnpTestFile.seekSet(d64_sector_offset(Disk, Track, Sector)) && DnpTestFile.read(Block, D64_SECTOR) == D64_SECTOR ? 0 : -1;
+}
+
+FLASHMEM static int DnpTestWrite(void *Context, uint8_t Track, uint8_t Sector, const uint8_t *Block)
+{
+   d64_t *Disk = (d64_t *)Context;
+   return DnpTestFile.seekSet(d64_sector_offset(Disk, Track, Sector)) && DnpTestFile.write(Block, D64_SECTOR) == D64_SECTOR ? 0 : -1;
+}
+
+FLASHMEM static int DnpTestStep(const char *Step, int Result)
+{
+   CmdChannel->printf("dnp %s=%d ms=%lu\n", Step, Result, millis() - DnpTestStart);
+   DnpTestStart = millis();
+   return Result;
+}
+
+FLASHMEM static int DnpTestList(d64_t *Disk)
+{
+   d64_dir_t Dir;
+   d64_entry_t Entry;
+   int Count = 0, Result = d64_dir_first(Disk, &Dir);
+
+   while (!Result && (Result = d64_dir_next(Disk, &Dir, &Entry)) > 0)
+   {
+      if (Count++ < 4) CmdChannel->printf("  %02x %5u %s\n", Entry.type, Entry.blocks, Entry.name);
+      Result = 0;
+   }
+   return Result < 0 ? Result : Count;
+}
+
+FLASHMEM static uint8_t DnpTestByte(uint32_t i) { return (uint8_t)(i * 7 + (i >> 8)); }
+
+FLASHMEM static int DnpTestSave(d64_t *Disk, const char *Name)
+{
+   static d64_wfile_t File;
+   uint8_t Data[500];
+   int Result = d64_create(Disk, Name, 2, 0, &File);
+
+   for (uint32_t At = 0; !Result && At < DNP_TEST_BYTES; At += sizeof Data)
+   {
+      for (uint32_t i = 0; i < sizeof Data; i++) Data[i] = DnpTestByte(At + i);
+      if ((Result = d64_write(Disk, &File, Data, sizeof Data)) == (int)sizeof Data) Result = 0;
+   }
+   return Result ? Result : d64_close_write(Disk, &File);
+}
+
+FLASHMEM static int DnpTestCompare(d64_t *Disk, const char *Name)
+{
+   d64_entry_t Entry;
+   d64_file_t File;
+   uint8_t Data[500];
+   uint32_t At = 0;
+   int Length, Found = d64_find(Disk, Name, &Entry);
+
+   if (Found != 1) return Found - 100;
+   d64_file_open(Disk, &Entry, &File);
+   while ((Length = d64_file_read(Disk, &File, Data, sizeof Data)) > 0)
+   {
+      for (int i = 0; i < Length; i++) if (Data[i] != DnpTestByte(At + i)) return -200;
+      At += Length;
+   }
+   return Length < 0 ? Length : (int)At;
+}
+
+FLASHMEM void DnpTest()
+{
+   static d64_t Disk;
+   const char *const Source[] = { "HW FILE" };
+
+   if (CurrentIOHandler != IOH_TeensyROM)
+   {
+      CmdChannel->println("Busy! Run from the TR menu");
+      return;
+   }
+   if (!SDFullInit() || !DnpTestFile.open(&SD.sdfs, DNP_TEST_FILE, O_RDWR))
+   {
+      CmdChannel->println("dnp no " DNP_TEST_FILE);
+      return;
+   }
+   DnpTestStart = millis();
+   if (!DnpTestStep("open", d64_open_dnp(&Disk, DnpTestRead, &Disk, DnpTestFile.size())))
+   {
+      Disk.write = DnpTestWrite;
+      CmdChannel->printf("dnp tracks=%u\n", Disk.tracks);
+      DnpTestStep("free", d64_blocks_free(&Disk));
+      DnpTestStep("root", DnpTestList(&Disk));
+      DnpTestStep("mkdir", d64_dir_make(&Disk, "HW DIR"));
+      DnpTestStep("enter", d64_dir_enter(&Disk, "HW DIR"));
+      DnpTestStep("save", DnpTestSave(&Disk, "HW FILE"));
+      DnpTestStep("readback", DnpTestCompare(&Disk, "HW FILE"));
+      DnpTestStep("copy", d64_copy(&Disk, "HW COPY", Source, 1));
+      DnpTestStep("copyback", DnpTestCompare(&Disk, "HW COPY"));
+      DnpTestStep("scratch", d64_scratch(&Disk, "HW FILE"));
+      DnpTestStep("dir", DnpTestList(&Disk));
+      DnpTestStep("up", d64_dir_up(&Disk));
+      DnpTestStep("rmdir_full", d64_dir_remove(&Disk, "HW DIR"));
+      DnpTestStep("free", d64_blocks_free(&Disk));
+      DnpTestStep("validate", d64_validate(&Disk));
+      DnpTestStep("free", d64_blocks_free(&Disk));
+   }
+   DnpTestStep("close", DnpTestFile.close());
+   CmdChannel->println("dnp done");
+}
+#endif
 
 #ifdef Dbg_SerSD
 // SD card info, then a copy of SdFat's TeensySdioDemo speed test (examples/TeensySdioDemo), then
