@@ -540,6 +540,19 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
                GetDigits(3, &nS_KSenseSample);
                break;
          #endif
+         #ifdef DbgREUIdleDrive
+            case 'u': //REU idle cycles: tu0 floating, +1 drive those before the first byte, +2 drive the BA-low ones
+               GetDigits(1, &REUIdleMode);
+               break;
+            case 'g': //REU idle cycles added before the first byte
+               GetDigits(2, &REUIdleExtra);
+               break;
+            case 'c': //REU idle cycle counts since the last tc, then cleared
+               CmdChannel->printf(PSTR("REUIdle: transfers %lu, driven %lu, floated %lu, VIC %lu, late %lu\n"),
+                  REUIdleXfers, REUIdleDriven, REUIdleFloated, REUIdleVIC, REUIdleLate);
+               REUIdleXfers = REUIdleDriven = REUIdleFloated = REUIdleVIC = REUIdleLate = 0;
+               break;
+         #endif
          #ifdef DbgDoubleSample
             case 'q': //double-sample counts since the last tq, then cleared (a count landing between the two is dropped)
             {
@@ -600,6 +613,10 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
       #ifdef Fab04_KernalReplace
          CmdChannel->printf("\t KSenseMode    %lu, in effect %u (tx#: 0 Skoe, 2 DMA, 9 auto)\n", KSenseMode, KSenseEff);
          CmdChannel->printf("\t nS_KSenseSample %03lu (tn###)\n", nS_KSenseSample);
+      #endif
+
+      #ifdef DbgREUIdleDrive
+         CmdChannel->printf("\t REUIdleMode %lu (tu#), REUIdleExtra %02lu (tg##)\n", REUIdleMode, REUIdleExtra);
       #endif
 
          CmdChannel->printf("\tSet Defaults      (td)\n");

@@ -173,8 +173,54 @@ FLASHMEM void FreeREU()
    FreeRAMBanks(REU_Bank, &Count);
 }
 
+#ifdef DbgREUIdleDrive
+//While /DMA holds the 6510, the VIC still strobes the DRAMs' /RAS in phase 2 of a cycle that moves no byte, and
+//   nothing drives the address.  These switches test whether that is what damages RAM (serial tu#, tg##, tc).
+#define REUIdleAddress  0x0400  //RAM in every memory configuration, so the read has no side effect
+#define REUIdleBACycles 3       //the VIC takes phase 2 from the fourth cycle after it pulls BA low
+#define REUIdleBAUnknown 0xFF   //BA was low when first seen: its cycles cannot be counted, so none is driven until it is high
+
+uint32_t REUIdleMode  = 0;  //bit 0: drive the cycles before the first byte, bit 1: drive the BA-low cycles the 6510 would still own
+uint32_t REUIdleExtra = 0;  //idle cycles added before the first byte
+volatile uint32_t REUIdleDriven, REUIdleFloated, REUIdleVIC, REUIdleLate, REUIdleXfers;
+uint8_t REUIdleBALow;
+
+//In phase 1, with StartCycCnt at its Phi2 fall.  Returns at the next Phi2 fall, with StartCycCnt set to it.
+void REUIdleCycle(bool Drive)
+{
+   WaitUntil_nS(nS_DMABAWait);
+   if (GP9_BA(ReadGPIO9)) REUIdleBALow = 0;
+   else if (REUIdleBALow != REUIdleBAUnknown) REUIdleBALow++;
+
+   if (REUIdleBALow > REUIdleBACycles) REUIdleVIC++;
+   else if (Drive && ARM_DWT_CYCCNT - StartCycCnt >= nSToCyc(nS_DMASetup)) REUIdleLate++;  //too late to drive ahead of the Phi2 rise
+   else if (Drive)
+   {
+      CORE_PIN19_PORTSET = (uint32_t)REUIdleAddress << 16;
+      CORE_PIN19_PORTCLEAR = ~((uint32_t)REUIdleAddress << 16) & GP6_AddrMask;
+      WaitUntil_nS(nS_DMASetup);
+      StartCycCnt = ARM_DWT_CYCCNT;
+      SetAddrBufsOut;
+      SetAddrPortDirOut;
+      WaitUntil_nS(nS_DMADataSetup);  //the same window as DMAByte's read
+      SetAddrPortDirIn;
+      SetAddrBufsIn;
+      REUIdleDriven++;
+   }
+   else REUIdleFloated++;
+   while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)
+   while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling (start VIC phase)
+   StartCycCnt = ARM_DWT_CYCCNT;
+}
+#endif
+
 void DMAByte_BASkip(uint8_t *Data1)
 {
+#ifdef DbgREUIdleDrive
+   while (!DMAByte(Data1)) REUIdleCycle(REUIdleMode & 2);
+   REUIdleBALow = 0;
+   return;
+#endif
    while (!DMAByte(Data1))
    {  //skip cycle if bus not available
       //re-align to clock
@@ -261,8 +307,16 @@ void DirectREU()
 #endif
 
    //wait for 6510 to give up the bus
+#ifdef DbgREUIdleDrive
+   //The same two cycles the release code leaves idle: the second is the loop's own align below, on its first pass
+   REUIdleXfers++;
+   REUIdleBALow = GP9_BA(ReadGPIO9) ? 0 : REUIdleBAUnknown;
+   for (uint32_t Num = 0; Num < 2 + REUIdleExtra; Num++) REUIdleCycle(REUIdleMode & 1);
+   bool Aligned = true;
+#else
    while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)
    while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling (start VIC phase)
+#endif
 
    //while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)  <move this inside loop?????
 
@@ -273,9 +327,17 @@ void DirectREU()
       uint32_t ModREUAddr = (FixREUAddr ? REU_StartAddr : REU_StartAddr+DMA_Count) & Mask;
 
       //align to falling edge:
+#ifdef DbgREUIdleDrive
+      if (Aligned) Aligned = false;
+      else
+      {
+#endif
       while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)  <move this out of loop?????
       while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling (start VIC phase)
       StartCycCnt = ARM_DWT_CYCCNT;
+#ifdef DbgREUIdleDrive
+      }
+#endif
    
       switch (REURegs[REUReg_Command] & REUReg_Command_TypeMask)
       {
