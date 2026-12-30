@@ -47,4 +47,35 @@ Limits found in testing (comments in Common_Defs.h): a setup that is too early d
 
 **R/W low has its own early limit, and it corrupts RAM the DMA isn't writing.** Until 12/22/2026 a write took R/W low before it drove the address. The VIC is still finishing its phase 1 read then, and on an NTSC C64 (250407) with R/W low between 400 and 425 nS after Phi2 fell, the RAM took it for a write: bits changed in the cells the VIC was refreshing (`$3F00-$3FFF` in VIC bank 0, `$7F00-$7FFF` in bank 1), whatever address the DMA was writing. At the shipped setup of 430 that was a few wrong bytes in thousands of 8K REU reads. DMA reads never did it. With R/W low 10 nS or more after the address the same machine is clean across the band. At a delay of 60 it began to fail at setups of 480 to 495, and at 30 it did not, which is why the delay is 30. With it at 30, that machine's early limit is a setup of 380: from there down every bit of the refreshed cells can change, which a delay of 60 also prevents.
 
+## REU transfers can damage C64 RAM (open)
+
+On some NTSC C64s an REU transfer changes RAM it has nothing to do with, from one byte to thousands, and sometimes stops the C64. The cause is not known and nothing tried so far fixes it. `tools/bench/reuram.py` shows the damage and `tools/bench/reuab.py` compares settings.
+
+**It comes and goes**, from one power-up to the next and for many minutes at a time within one. Settings run one after another cannot be compared: several looked clean for up to 45 runs and then failed. Only settings that take turns inside one run of the client, beside one known to fail, say anything, and only over several power-ups.
+
+Measured on 12/30/2026 on a 250466 NTSC C64, 10-byte REU to C64 transfers back to back, 8 seconds a turn, all the RAM outside the transfers compared after each. "Changed" is `tu7/tl3/te410/tw444/ty424`: every idle cycle driven, R/W pushed high after the Phi2 fall, address setup 410.
+
+| VIC-II | Settings | Turns that damaged RAM | Power-ups damaged |
+| --- | --- | --- | --- |
+| 8562 | Release | 23 of 164 | 7 of 8 |
+| 8562 | Changed | 21 of 164 | 7 of 8 |
+| Kawari Large | Release | 6 of 42 | 2 of 4 |
+| Kawari Large | Changed | 7 of 42 | 3 of 4 |
+| Kawari Large, /RAS rising later | Release | 2 of 42 | 1 of 4 |
+| Kawari Large, /RAS rising later | Changed | 5 of 42 | 4 of 4 |
+
+What the damage looks like: usually one low address byte, the DRAM's row, wrong over several pages. With the Kawari it was often a whole row holding what its neighbor in A3 or A4 holds; with the 8562 more often one to six bytes.
+
+Tried, each with a serial switch in a `DbgREUIdleDrive` build, and none of them a fix:
+
+| Theory | Switch | Result |
+| --- | --- | --- |
+| The address floats in held cycles that move no byte | `tu7` drives `$0400` in them | still damaged |
+| R/W rises too slowly after a write | `tl1` and `tl3` drive it high | still damaged |
+| The address setup is too early or too late | `te410` to `te470` | each value clean on some power-ups and damaged on others |
+| Too many address lines switch at once | `tf1` to `tf7` with `tt10` stagger them | damaged in 13 of 16 runs |
+| The idle cycle's own address change does it | `tf11` holds the address already there | still damaged |
+| The write is let go too late | `tw###`, release 694 to 904 after the Phi2 fall | still damaged; from 654 down the writes themselves are lost |
+| The VIC-II Kawari's /RAS timing | modified Kawari firmware, then an 8562 | still damaged |
+
 The set is chosen at runtime in IOHandlers.h (PAL by default, NTSC or NTSC C128 once the machine is detected). Non-DMA values such as `nS_DataSetup`, `nS_DataHold` and `nS_VICStart` are timed from the rising or falling edge directly and are not covered here; their windows are in [Timing-Margins.md](Timing-Margins.md).
