@@ -7,7 +7,7 @@ import argparse, contextlib, io, unittest
 from unittest import mock
 
 import reuab
-from reuram import COMMANDS, PAR
+from reuram import COMMANDS, DAMAGED, LOG_HIGH, LOG_LOW, LOG_VALUE, LOGGED, PAR
 
 
 class Settings(unittest.TestCase):
@@ -48,6 +48,7 @@ class Board:
         self.ram[at:at + len(data)] = bytes(data)
         if at == reuab.COMMAND and data[0] == COMMANDS['fetch']:
             self.ram[0x5010] ^= 1
+        return True
 
     def drain(self, secs):
         pass
@@ -57,6 +58,17 @@ class Board:
 
     def text(self, idle):
         return f'Set to: {int(self.sent[-1][2:] or 0)}\n'
+
+
+class RepairingBoard(Board):
+    """Its client finds the damage and puts it right before the host looks, as reuram.a's check does."""
+    def poke(self, at, data):
+        super().poke(at, data)
+        if self.ram[0x5010]:
+            self.ram[0x5010] = 0
+            self.ram[PAR + DAMAGED] = self.ram[PAR + LOGGED] = 1
+            self.ram[LOG_LOW], self.ram[LOG_HIGH], self.ram[LOG_VALUE] = 0x10, 0x50, 0x10 ^ 0x50 ^ 1
+        return True
 
 
 class Compare(unittest.TestCase):
@@ -74,6 +86,21 @@ class Compare(unittest.TestCase):
     def test_the_client_starts_afresh_after_damage_alone(self):
         self.assertEqual(self.compare(Board(), 'none:10', 'stash:10')[1], 1)
         self.assertEqual(self.compare(Board(), 'fetch:10', 'none:10')[1], 2)
+
+    def test_damage_the_client_put_right_is_counted(self):
+        self.assertEqual(self.compare(RepairingBoard(), 'fetch:10')[0], {'fetch:10': [1, 1, 0]})
+        self.assertEqual(reuab.repaired(self.damaged_board()), ([(0x5010, 1)], 0))
+
+    def damaged_board(self):
+        board = RepairingBoard()
+        board.poke(reuab.COMMAND, [COMMANDS['fetch']])
+        return board
+
+    def test_a_refused_write_ends_it(self):
+        board = Board()
+        board.poke = lambda at, data: False
+        with self.assertRaises(SystemExit):
+            self.compare(board, 'fetch:10')
 
     def test_the_defaults_come_back_before_the_ram_is_read(self):
         board = Board()

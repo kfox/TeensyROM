@@ -541,7 +541,7 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
                break;
          #endif
          #ifdef DbgREUIdleDrive
-            case 'u': //REU idle cycles: tu0 floating (with tg00, the release code), +1 drive those before the first byte, +2 drive the BA-low ones, +4 drive the one a late release adds
+            case 'u': //REU idle cycles: tu0 floating (with tg00 and tl0 to tl2, the release code), +1 drive those before the first byte, +2 drive the BA-low ones, +4 drive the one a late release adds
                GetDigits(1, &REUIdleMode);
                break;
             case 'g': //REU idle cycles added before the first byte

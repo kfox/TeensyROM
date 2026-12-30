@@ -581,7 +581,7 @@ void DirectREU()
    if (!GP6_Phi2(ReadGPIO6)) REUEntryLate++;
    if (EntryCyc > REUEntryMaxCyc) REUEntryMaxCyc = EntryCyc;
    REUIdleXfers++;
-   if (REUIdleMode | REUIdleExtra) DirectREUAs<true>();
+   if (REUIdleMode || REUIdleExtra || DMAWriteEnd >= 3) DirectREUAs<true>();  //the release's loop would wait out a cycle after each write that ended at the fall
    else DirectREUAs<false>();
 }
 #endif

@@ -48,7 +48,7 @@ static const uint32_t DMAAddrGroups[8][5] = {
 void DMAAddrOut(uint32_t RegAddrBits, bool HoldOnly)
 {
    const uint32_t Order = DMAAddrOrder % 10;
-   if (Order == 0 || Order > 7)
+   if ((Order == 0 || Order > 7) && !HoldOnly)
    {
       SetAddrBufsOut;
       SetAddrPortDirOut;
@@ -76,12 +76,12 @@ void DMAAddrOut(uint32_t RegAddrBits, bool HoldOnly)
 #endif
 __attribute__((always_inline)) inline void DataPortWriteWaitDMA(uint8_t Data)
 {  // for "normal" (non-VIC) C64 read cycles only
-   uint32_t RegBits = (Data & 0x0F) | ((Data & 0xF0) << 12);
 #ifdef DbgREUIdleDrive
    if (DMADataDelaynS)
    {
-      CORE_PIN10_PORTSET = RegBits;
-      CORE_PIN10_PORTCLEAR = ~RegBits & GP7_DataMask;
+      const uint32_t EarlyBits = (Data & 0x0F) | ((Data & 0xF0) << 12);
+      CORE_PIN10_PORTSET = EarlyBits;
+      CORE_PIN10_PORTCLEAR = ~EarlyBits & GP7_DataMask;
       if (DMADataDelaynS > nS_DMARWDelay)
       {
          WaitUntil_nS(nS_DMARWDelay);
@@ -93,6 +93,7 @@ __attribute__((always_inline)) inline void DataPortWriteWaitDMA(uint8_t Data)
    SetDataBufOut; //buffer out first
    SetDataPortDirOut; //then set data ports to outputs
 
+   uint32_t RegBits = (Data & 0x0F) | ((Data & 0xF0) << 12);
    CORE_PIN10_PORTSET = RegBits;
    CORE_PIN10_PORTCLEAR = ~RegBits & GP7_DataMask;
 
@@ -774,14 +775,15 @@ void DMATransferISR()
    while (DMA_Count != DMA_Length)
    {
 #ifdef DbgREUIdleDrive
-      if (DMAWriteEnd >= 3 && !DMA_RnW && AtFall) {}  //DMAByte() ended at the fall
-      else
-#endif
+      if (DMAWriteEnd < 3 || DMA_RnW || !AtFall)  //else DMAByte() ended at the fall and latched it
       {
+#endif
       while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
       //phi2 has gone low..........................................................................     
       StartCycCnt = ARM_DWT_CYCCNT;
+#ifdef DbgREUIdleDrive
       }
+#endif
       
       if (!DMAByte(&DMA_Buffer[DMA_Count])) return;
 #ifdef DbgREUIdleDrive

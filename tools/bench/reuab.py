@@ -12,7 +12,8 @@
 
 The damage REU transfers do comes and goes within a power-up, so settings run one after another cannot be
 compared. Here one run of reuram.a goes through them all in turn, starting one further along each round,
-and the host compares all the RAM the transfers leave alone after each turn. While the host reads, the
+and the host compares all the RAM the transfers leave alone after each turn, and takes from the client what it
+found changed in $4000-$7FFF and put right before that. While the host reads, the
 client does no transfers and the timings are the defaults (td). td leaves the DbgREUIdleDrive switches
 (tu tg to tz tf tt tl) as they are: name each one a setting changes in every setting.
 
@@ -21,7 +22,8 @@ include none as a control. Resets the C64 when done, and overwrites 16K of the R
 file on the SD card is refused without --overwrite.
 """
 import argparse, collections, re, tempfile, time
-from reuram import (BLOCKS, COMMANDS, GO, LENGTH, PAR, REMOTE, STILL, WINDOW, assemble, at_least, parameters, start)
+from reuram import (BLOCKS, COMMANDS, GO, LENGTH, PAR, REMOTE, STILL, WINDOW, assemble, at_least, parameters, read_log,
+                    read_results, start)
 from trlink import Link
 
 WATCHED = 0x4000, 0x8000
@@ -54,6 +56,18 @@ def changes(before, after):
             if was != now and not CLIENT_LOGS[0] <= at + n < CLIENT_LOGS[1]]
 
 
+def repaired(tr):
+    """([(address, bits)] the client logged since it started, how many more it found past the end of its log)"""
+    results = read_results(tr)
+    log = read_log(tr, results['logged'])
+    return [(at, value ^ (at & 0xFF) ^ (at >> 8)) for at, value in log], results['damaged'] - len(log)
+
+
+def put(tr, at, data):
+    if not tr.poke(at, data):
+        raise SystemExit(f'the board refused a write to ${at:04X}')
+
+
 def rows(changed):
     groups = collections.Counter((address & 0xFF, bits) for address, bits in changed)
     return ', '.join(f'${low:02X} bits ${bits:02X} x{count}' for (low, bits), count in groups.most_common(LISTED))
@@ -79,15 +93,15 @@ def send(tr, command):
 
 def take_turn(tr, turn, seconds):
     """(RAM after it, whether the client still runs)."""
-    tr.poke(PAR + LENGTH, parameters('none', turn.length))
+    put(tr, PAR + LENGTH, parameters('none', turn.length))
     time.sleep(0.05)
     for command in turn.commands:
         send(tr, command)
-    tr.poke(COMMAND, [COMMANDS[turn.kind]])
+    put(tr, COMMAND, [COMMANDS[turn.kind]])
     time.sleep(seconds)
     if turn.commands:
         send(tr, 'td')
-    tr.poke(COMMAND, [COMMANDS['none']])
+    put(tr, COMMAND, [COMMANDS['none']])
     time.sleep(1.2)
     after, count = dump(tr), blocks(tr)
     time.sleep(0.05)
@@ -96,26 +110,27 @@ def take_turn(tr, turn, seconds):
 
 def begin(tr, overwrite):
     start(tr, overwrite)
-    tr.poke(PAR + LENGTH, parameters('none', 10))
-    tr.poke(PAR + GO, [1])
+    put(tr, PAR + LENGTH, parameters('none', 10))
+    put(tr, PAR + GO, [1])
     time.sleep(1)
     return dump(tr)
 
 
 def compare(tr, settings, minutes, seconds, overwrite):
-    """{setting name: [turns, damaged turns, turns that stopped the client]}"""
+    """{setting name: [turns, turns that damaged RAM or stopped the client, turns that stopped it]}"""
     tally = {each.name: [0, 0, 0] for each in settings}
     end, number, before = time.time() + 60 * minutes, 0, None
     while time.time() < end:
         for turn in turns(settings, number):
             before = before or begin(tr, overwrite)
             after, runs = take_turn(tr, turn, seconds)
-            changed = changes(before, after)
+            logged, unlogged = repaired(tr)
+            changed = sorted({**dict(changes(before, after)), **dict(logged)}.items())
             count = tally[turn.name]
             count[0] += 1
             count[1] += bool(changed) or not runs
             count[2] += not runs
-            print(time.strftime('%H:%M:%S'), turn.name, f'{len(changed)} bytes changed', '' if runs else 'and the C64 STOPPED',
+            print(time.strftime('%H:%M:%S'), turn.name, f'{len(changed) + unlogged} bytes changed', '' if runs else 'and the C64 STOPPED',
                   rows(changed), flush=True)
             before = after if runs and not changed else None
         number += 1
@@ -144,7 +159,7 @@ def main():
             time.sleep(3)
             tr.delete(REMOTE)
     for name, (count, damaged, stopped) in tally.items():
-        print(f'{name}: {damaged} of {count} turns damaged RAM, {stopped} stopped the C64')
+        print(f'{name}: {damaged} of {count} turns damaged RAM or stopped the C64, {stopped} of them stopped it')
 
 
 if __name__ == '__main__':
