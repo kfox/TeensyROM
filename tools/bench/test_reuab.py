@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: MIT
+"""reuab.py's settings, its order of turns and its comparison, on a pretend board. No hardware needed:
+
+  python3 -m unittest discover -s tools/bench
+"""
+import argparse, contextlib, io, unittest
+from unittest import mock
+
+import reuab
+from reuram import COMMANDS, PAR
+
+
+class Settings(unittest.TestCase):
+    def test_a_setting_is_a_transfer_and_its_commands(self):
+        self.assertEqual(reuab.setting('fetch:10/tu7/te410')[1:], ('fetch', 10, ['tu7', 'te410']))
+
+    def test_what_is_not_one_is_refused(self):
+        for text in ('fetch', 'fetch:0', 'fetch:8193', 'copy:10', 'fetch:10/te', 'fetch:10/x410'):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                reuab.setting(text)
+
+    def test_each_goes_first_in_turn(self):
+        self.assertEqual([reuab.turns(['a', 'b', 'c'], n) for n in range(4)],
+                         [['a', 'b', 'c'], ['b', 'c', 'a'], ['c', 'a', 'b'], ['a', 'b', 'c']])
+
+
+class Changes(unittest.TestCase):
+    def test_the_clients_own_page_does_not_count(self):
+        before, after = {0xC000: bytes(0x600)}, bytearray(0x600)
+        after[0x0FF] = after[0x100] = after[0x4FF] = after[0x500] = 9
+        self.assertEqual(reuab.changes(before, {0xC000: after}), [(0xC0FF, 9), (0xC500, 9)])
+
+    def test_they_are_grouped_by_row(self):
+        self.assertEqual(reuab.rows([(0x4010, 4), (0x4110, 4), (0x4020, 1)]), '$10 bits $04 x2, $20 bits $01 x1')
+
+
+class Board:
+    """RAM, and a client that damages it while it fetches."""
+    def __init__(self):
+        self.ram, self.sent, self.count = bytearray(0x10000), [], 0
+
+    def peek(self, at, length):
+        self.count += 1
+        self.ram[PAR + reuab.BLOCKS] = self.count & 0xFF
+        return bytes(self.ram[at:at + length])
+
+    def poke(self, at, data):
+        self.ram[at:at + len(data)] = bytes(data)
+        if at == reuab.COMMAND and data[0] == COMMANDS['fetch']:
+            self.ram[0x5010] ^= 1
+
+    def drain(self, secs):
+        pass
+
+    def wr(self, data):
+        self.sent.append(data.decode())
+
+    def text(self, idle):
+        return f'Set to: {int(self.sent[-1][2:] or 0)}\n'
+
+
+class Compare(unittest.TestCase):
+    def compare(self, board, *settings):
+        clock = iter(range(1000))
+        with mock.patch.object(reuab.time, 'sleep'), mock.patch.object(reuab.time, 'time', lambda: next(clock)), \
+                mock.patch.object(reuab, 'start') as start, contextlib.redirect_stdout(io.StringIO()):
+            tally = reuab.compare(board, [reuab.setting(each) for each in settings], 2 / 60, 8, False)
+        return tally, start.call_count
+
+    def test_only_the_setting_that_damages_is_counted(self):
+        tally, _ = self.compare(Board(), 'none:10', 'fetch:10')
+        self.assertEqual(tally, {'none:10': [1, 0, 0], 'fetch:10': [1, 1, 0]})
+
+    def test_the_client_starts_afresh_after_damage_alone(self):
+        self.assertEqual(self.compare(Board(), 'none:10', 'stash:10')[1], 1)
+        self.assertEqual(self.compare(Board(), 'fetch:10', 'none:10')[1], 2)
+
+    def test_the_defaults_come_back_before_the_ram_is_read(self):
+        board = Board()
+        self.compare(board, 'stash:10/tu7/te410')
+        self.assertEqual(board.sent, ['tu7', 'te410', 'td'])
+
+    def test_a_command_the_board_did_not_take_ends_it(self):
+        board = Board()
+        board.text = lambda idle: 'unknown\n'
+        with self.assertRaises(SystemExit):
+            self.compare(board, 'none:10/tu7')
+
+
+if __name__ == '__main__':
+    unittest.main()

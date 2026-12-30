@@ -1,0 +1,180 @@
+; C64 side of reuram.py: runs REU transfers back to back and watches RAM none of them touches,
+; $4000-$7FFF. IRQs and NMIs off, nothing from the KERNAL.
+; The transfers move $2000-$3FFF and $A000-$BFFF to or from the same addresses in REU bank 0. Every
+; watched byte holds its low address byte EOR its page; one found changed is logged and put right.
+; The host waits for marker = $5A, writes the parameters, then go = 1. stop = 1 ends the run: done = $A5
+; comes after a last check.
+* = $0801
+!word next, 10
+!byte $9e
+!text "2064"
+!byte 0
+next !word 0
+
+par     = $c100
+; the host's
+marker  = par+$00
+go      = par+$01
+stop    = par+$02
+done    = par+$03
+length  = par+$04       ; 16 bits: bytes in each transfer
+count   = par+$06       ; transfers in each block; length * count is 8K or less
+command = par+$07       ; what $DF01 is given; without bit 7 nothing is transferred
+; results
+blocks  = par+$10       ; 24 bits: blocks done
+checks  = par+$13       ; 16 bits: checks of the watched RAM
+damaged = par+$15       ; 24 bits: watched bytes found changed
+misses  = par+$18       ; 24 bits: REU registers that did not read back as written, each written again
+logged  = par+$1b       ; how many of the damaged bytes are in the log, 255 at most
+regs    = par+$20       ; $df02 up: the C64 address, the REU address, the length. Kept out of the program, which the host
+                        ; compares with its own copy after a run
+loglo   = $c200
+loghi   = $c300
+logval  = $c400
+
+C2R     = $90           ; execute now (bit 4: not on a $FF00 write), C64 to REU
+WATCHED = $40           ; the first watched page
+PASTIT  = $80
+ROUNDS  = 48            ; block pairs between checks, under a second's worth of short transfers
+
+ptr     = $fb
+left    = $fd
+
+!macro inc24 .at {
+ inc .at
+ bne .end
+ inc .at+1
+ bne .end
+ inc .at+2
+.end
+}
+
+* = $0810
+ sei
+ lda #$7f
+ sta $dc0d
+ sta $dd0d
+ lda $dc0d
+ lda $dd0d
+ lda #0
+ sta $d01a
+ tax
+- sta par,x
+ inx
+ bne -
+ lda #$5a
+ sta marker
+- lda go
+ beq -
+ lda #$20               ; the REU gets both windows first, for a verify to find what it compares with
+ jsr stash
+ lda #$a0
+ jsr stash
+ jsr fill
+main lda #ROUNDS
+ sta left
+round lda #$20
+ jsr block
+ lda #$a0
+ jsr block
+ dec left
+ bne round
+ jsr check
+ lda stop
+ beq main
+ lda #$a5
+ sta done
+ jmp *
+
+; A = the window's first page: all 8K of it to the REU
+stash jsr aim
+ lda #0
+ sta $df07
+ lda #$20
+ sta $df08
+ lda #C2R
+ sta $df01
+ rts
+
+; A = the window's first page: one block of transfers from there up
+block jsr aim
+ ldx command
+ ldy count
+xfer lda length
+ sta $df07
+ cmp $df07
+ bne missed
+ lda length+1
+ beq +                  ; a transfer leaves the high byte 0
+ sta $df08
+ cmp $df08
+ bne missed
++ stx $df01
+ dey
+ bne xfer
+ +inc24 blocks
+ rts
+missed +inc24 misses
+ jmp xfer
+
+; the C64 and REU addresses, both A * 256, with the length's high byte 0
+aim sta regs+1
+ sta regs+3
+ ldx #6
+- lda regs,x
+ sta $df02,x
+ cmp $df02,x
+ beq +
+ +inc24 misses
+ jmp -
++ dex
+ bpl -
+ rts
+
+fill jsr first
+- tya
+ eor ptr+1
+ sta (ptr),y
+ iny
+ bne -
+ inc ptr+1
+ lda ptr+1
+ cmp #PASTIT
+ bne -
+ rts
+
+check jsr first
+look tya
+ eor ptr+1
+ cmp (ptr),y
+ beq same
+ +inc24 damaged
+ ldx logged
+ cpx #$ff
+ beq +
+ tya
+ sta loglo,x
+ lda ptr+1
+ sta loghi,x
+ lda (ptr),y
+ sta logval,x
+ inc logged
++ tya
+ eor ptr+1
+ sta (ptr),y
+same iny
+ bne look
+ inc ptr+1
+ lda ptr+1
+ cmp #PASTIT
+ bne look
+ inc checks
+ bne +
+ inc checks+1
++ rts
+
+first ldy #0
+ sty ptr
+ lda #WATCHED
+ sta ptr+1
+ rts
