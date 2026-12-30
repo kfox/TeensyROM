@@ -55,7 +55,7 @@
   // #define DbgCycAdjLog  //Logs ISR timing adjustments to BigBuf.
   // #define DbgSpecial    //Special case logging to BigBuf
   // #define DbgSnoopTap   //Records C64 cycles on chosen pages; serial SnoopTapToken sets the pages and takes them
-  // #define DbgREUIdleDrive //REU transfers can drive an address in the cycles they leave idle; serial tu/tg/tc (Dbg_SerTimChg) set and count them
+  // #define DbgREUIdleDrive //Test switches for the RAM damage REU transfers do (DMA-Phi2-Timing.md); serial tu tg to tz tf tt tl set them, tc counts (Dbg_SerTimChg)
   // #define DbgDoubleSample //isrPHI2 reads the bus again later in each half cycle and counts what changed; serial tq (Dbg_SerTimChg) prints and clears
  
 //Debug HW signal enables: Recommend using only 1 at a time.

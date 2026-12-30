@@ -180,10 +180,19 @@ FLASHMEM void FreeREU()
 #define REUIdleBACycles 3       //the VIC takes phase 2 from the fourth cycle after it pulls BA low
 #define REUIdleBAUnknown 0xFF   //BA was low when first seen: its cycles cannot be counted, so none is driven until it is high
 
-uint32_t REUIdleMode  = 0;  //bit 0: drive the cycles before the first byte, bit 1: drive the BA-low cycles the 6510 would still own
+uint32_t REUIdleMode  = 0;  //bit 0: drive the cycles before the first byte, bit 1: drive the BA-low cycles the 6510 would still own, bit 2: drive the cycle a late release adds
 uint32_t REUIdleExtra = 0;  //idle cycles added before the first byte
 volatile uint32_t REUIdleDriven, REUIdleFloated, REUIdleVIC, REUIdleLate, REUIdleXfers;
 uint8_t REUIdleBALow;
+uint32_t REUByteFallCyc;  //the Phi2 fall that opened the last byte's cycle
+volatile uint32_t REULoopLow;  //bytes whose Phi2 fall had passed before the loop came to wait for it
+volatile uint32_t REUEndLow, REUIdleUnknown;  //releases that found Phi2 low, so hold one more cycle; cycles left alone as BA was low when first seen
+volatile uint64_t REUHeldCyc;  //CPU clocks from /DMA to its release, over every transfer
+volatile int32_t REUDateMin = 99999, REUDateMax = -99999, REULagMin = 99999, REULagMax = -99999;  //CPU clocks: the last cycle's real Phi2 fall less the date it was given; a byte's end after the fall that ended it, by its own date
+volatile uint32_t REUEntryLate, REUEntryMaxCyc;  //transfers started after the Phi2 fall that ends the command write; latest start after its rise
+
+void DMAAddrOut(uint32_t RegAddrBits, bool HoldOnly);
+extern uint32_t DMAAddrOrder;
 
 //In phase 1, with StartCycCnt at its Phi2 fall.  Returns at the next Phi2 fall, with StartCycCnt set to it.
 void REUIdleCycle(bool Drive)
@@ -192,7 +201,8 @@ void REUIdleCycle(bool Drive)
    if (GP9_BA(ReadGPIO9)) REUIdleBALow = 0;
    else if (REUIdleBALow != REUIdleBAUnknown) REUIdleBALow++;
 
-   if (REUIdleBALow > REUIdleBACycles) REUIdleVIC++;
+   if (REUIdleBALow == REUIdleBAUnknown) REUIdleUnknown++;
+   else if (REUIdleBALow > REUIdleBACycles) REUIdleVIC++;
    else if (Drive && ARM_DWT_CYCCNT - StartCycCnt >= nSToCyc(nS_DMASetup)) REUIdleLate++;  //too late to drive ahead of the Phi2 rise
    else if (Drive)
    {
@@ -200,8 +210,7 @@ void REUIdleCycle(bool Drive)
       CORE_PIN19_PORTCLEAR = ~((uint32_t)REUIdleAddress << 16) & GP6_AddrMask;
       WaitUntil_nS(nS_DMASetup);
       StartCycCnt = ARM_DWT_CYCCNT;
-      SetAddrBufsOut;
-      SetAddrPortDirOut;
+      DMAAddrOut((uint32_t)REUIdleAddress << 16, DMAAddrOrder >= 10);
       WaitUntil_nS(nS_DMADataSetup);  //the same window as DMAByte's read
       SetAddrPortDirIn;
       SetAddrBufsIn;
@@ -212,15 +221,21 @@ void REUIdleCycle(bool Drive)
    while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling (start VIC phase)
    StartCycCnt = ARM_DWT_CYCCNT;
 }
+
+void DMAByte_BASkipIdle(uint8_t *Data1)
+{
+   REUByteFallCyc = StartCycCnt;
+   while (!DMAByte(Data1))
+   {
+      REUIdleCycle(REUIdleMode & 2);
+      REUByteFallCyc = StartCycCnt;
+   }
+   REUIdleBALow = 0;
+}
 #endif
 
 void DMAByte_BASkip(uint8_t *Data1)
 {
-#ifdef DbgREUIdleDrive
-   while (!DMAByte(Data1)) REUIdleCycle(REUIdleMode & 2);
-   REUIdleBALow = 0;
-   return;
-#endif
    while (!DMAByte(Data1))
    {  //skip cycle if bus not available
       //re-align to clock
@@ -245,12 +260,57 @@ void REUReleaseDMA()
    NVIC_CLEAR_PENDING(IRQ_GPIO6789);
 }
 
+#ifdef DbgREUIdleDrive
+uint32_t REUPhi2PeriodnS = 979;  //NTSC, 977.8 rounded up: nSToCyc() truncates, and an early estimate would build up over a transfer
+
+//The byte before ran past its closing Phi2 fall.  Dated from that byte's own fall, not from its setup point, which
+//DMAByte latches late by its poll: over a transfer those would add up to a drive well after the Phi2 rise.
+extern uint32_t DMAWriteEnd;
+void REUSetMissedFall()
+{
+   StartCycCnt = REUByteFallCyc + nSToCyc(REUPhi2PeriodnS);
+   const uint32_t Now = ARM_DWT_CYCCNT;
+   const int32_t Lag = Now - REUByteFallCyc - F_CPU_ACTUAL / 1022727;
+   if (Lag < REULagMin) REULagMin = Lag;
+   if (Lag > REULagMax) REULagMax = Lag;
+   if ((int32_t)(Now - StartCycCnt) < 0) StartCycCnt = Now;  //Phi2 is low already, so the fall is no later than this
+}
+
+//Right after the last byte, whose DMAByte left StartCycCnt at its setup point
+void REUReleaseDMAIdle(bool Drive)
+{
+   if (GP6_Phi2(ReadGPIO6))
+   {
+      REUReleaseDMA();
+      return;
+   }
+   REUEndLow++;
+   if (!Drive)
+   {
+      REUReleaseDMA();
+      return;
+   }
+   if (DMAWriteEnd < 3 || DMA_RnW) REUSetMissedFall();
+   REUIdleCycle(true);
+   SetDMADeassert;
+   LastCycCnt = StartCycCnt - nSToCyc(REUPhi2PeriodnS/2); //the rise, as REUReleaseDMA has it
+   GPIO6_ISR = CORE_PIN1_BITMASK;
+   NVIC_CLEAR_PENDING(IRQ_GPIO6789);
+}
+
+//Compiled twice, so the code with every switch off is the release's own
+template<bool Idle> void DirectREUAs()
+#else
 void DirectREU()
+#endif
 {  //sent here directly from *within the ISR* to incorporate DMA and (PS)RAM REU transfers
    // Either from REU_FF00_W_Check or REUReg_Command_Execute; or, with interrupts masked, from
    // REUSDRunHeld once the pages of a transfer that missed the cache are in
 
    uint32_t StartTime = micros();
+#ifdef DbgREUIdleDrive
+   void (*const DMAByte_BASkip)(uint8_t *) = Idle ? DMAByte_BASkipIdle : ::DMAByte_BASkip;
+#endif
 
    // The C64 runs, and can start this transfer, while a host DMA job is set up and waiting to
    // start its next slice; that job reads the same DMA_* state once this returns.
@@ -274,6 +334,9 @@ void DirectREU()
    StartCycCnt = ARM_DWT_CYCCNT;
    WaitUntil_nS(nS_DMAAssert); 
    SetDMAAssert;
+#ifdef DbgREUIdleDrive
+   const uint32_t AssertCyc = ARM_DWT_CYCCNT;
+#endif
    
    Printf_dbg_reu("Execute REU x-fer\n");
    Printf_dbg_reu(" Reg start: Stat:$%02x Cmd:$%02x C64:$%02x%02x REU:$%02x%02x%02x Len:$%02x%02x IntM:$%02x AddC:$%02x\n",
@@ -309,13 +372,19 @@ void DirectREU()
    //wait for 6510 to give up the bus
 #ifdef DbgREUIdleDrive
    //The same two cycles the release code leaves idle: the second is the loop's own align below, on its first pass
-   REUIdleXfers++;
-   REUIdleBALow = GP9_BA(ReadGPIO9) ? 0 : REUIdleBAUnknown;
-   for (uint32_t Num = 0; Num < 2 + REUIdleExtra; Num++) REUIdleCycle(REUIdleMode & 1);
-   bool Aligned = true;
-#else
+   bool Aligned = Idle;
+   if (Idle)
+   {
+      REUIdleBALow = GP9_BA(ReadGPIO9) ? 0 : REUIdleBAUnknown;
+      for (uint32_t Num = 0; Num < 2 + REUIdleExtra; Num++) REUIdleCycle(REUIdleMode & 1);
+   }
+   else
+   {
+#endif
    while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)
    while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling (start VIC phase)
+#ifdef DbgREUIdleDrive
+   }
 #endif
 
    //while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)  <move this inside loop?????
@@ -328,14 +397,27 @@ void DirectREU()
 
       //align to falling edge:
 #ifdef DbgREUIdleDrive
-      if (Aligned) Aligned = false;
+      if (Idle && Aligned) Aligned = false;
+      else if (Idle && DMAWriteEnd >= 3 && !DMA_RnW) {}  //DMAByte() ended at the fall and latched it
+      else if (Idle && !GP6_Phi2(ReadGPIO6))
+      {  //waiting for the next fall would leave a whole cycle undriven
+         REULoopLow++;
+         REUSetMissedFall();
+      }
       else
       {
+      if (!Idle)  //Phi2 was high just above: if it fell since, this would wait out a whole cycle
 #endif
       while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising (start transfer phase)  <move this out of loop?????
       while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling (start VIC phase)
       StartCycCnt = ARM_DWT_CYCCNT;
 #ifdef DbgREUIdleDrive
+      if (Idle)
+      {
+         const int32_t Off = StartCycCnt - REUByteFallCyc - F_CPU_ACTUAL / 1022727;
+         if (Off < REUDateMin) REUDateMin = Off;
+         if (Off > REUDateMax) REUDateMax = Off;
+      }
       }
 #endif
    
@@ -478,7 +560,12 @@ void DirectREU()
    Serial.flush();  //debug only: this runs inside isrPHI2, and can collide with a print already in progress in the main loop
 #endif
 
+#ifdef DbgREUIdleDrive
+   REUReleaseDMAIdle(Idle && (REUIdleMode & 4));
+   REUHeldCyc += ARM_DWT_CYCCNT - AssertCyc;
+#else
    REUReleaseDMA();
+#endif
 
    DMA_RnW = JobRnW;
    DMA_FixC64Addr = JobFixC64Addr;
@@ -486,6 +573,18 @@ void DirectREU()
    DMA_Count = JobCount;
    DMA_StartAddr = JobStartAddr;
 }
+
+#ifdef DbgREUIdleDrive
+void DirectREU()
+{
+   const uint32_t EntryCyc = ARM_DWT_CYCCNT - StartCycCnt;
+   if (!GP6_Phi2(ReadGPIO6)) REUEntryLate++;
+   if (EntryCyc > REUEntryMaxCyc) REUEntryMaxCyc = EntryCyc;
+   REUIdleXfers++;
+   if (REUIdleMode | REUIdleExtra) DirectREUAs<true>();
+   else DirectREUAs<false>();
+}
+#endif
 #endif
 
    

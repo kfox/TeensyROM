@@ -541,17 +541,41 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
                break;
          #endif
          #ifdef DbgREUIdleDrive
-            case 'u': //REU idle cycles: tu0 floating, +1 drive those before the first byte, +2 drive the BA-low ones
+            case 'u': //REU idle cycles: tu0 floating (with tg00, the release code), +1 drive those before the first byte, +2 drive the BA-low ones, +4 drive the one a late release adds
                GetDigits(1, &REUIdleMode);
                break;
             case 'g': //REU idle cycles added before the first byte
                GetDigits(2, &REUIdleExtra);
                break;
-            case 'c': //REU idle cycle counts since the last tc, then cleared
-               CmdChannel->printf(PSTR("REUIdle: transfers %lu, driven %lu, floated %lu, VIC %lu, late %lu\n"),
-                  REUIdleXfers, REUIdleDriven, REUIdleFloated, REUIdleVIC, REUIdleLate);
-               REUIdleXfers = REUIdleDriven = REUIdleFloated = REUIdleVIC = REUIdleLate = 0;
+            case 'o': //REU: the Phi2 period a byte is dated by when its fall was missed
+               GetDigits(3, &REUPhi2PeriodnS);
                break;
+            case 'z': //a DMA write's data this long after its address
+               GetDigits(3, &DMADataDelaynS);
+               break;
+            case 'f': //how the DMA address goes out: DMAAddrOrder in DMAControl.c lists the orders
+               GetDigits(2, &DMAAddrOrder);
+               break;
+            case 't': //nS between its groups
+               GetDigits(2, &DMAAddrGapnS);
+               break;
+            case 'l': //how a DMA write ends: DMAWriteEnd in DMAControl.c lists the ways
+               GetDigits(1, &DMAWriteEnd);
+               break;
+            case 'c': //REU idle cycle counts since the last tc, then cleared
+            {
+               const uint32_t Held = REUIdleXfers ? REUHeldCyc * 100 / REUIdleXfers / nSToCyc(978) : 0;
+               CmdChannel->printf(PSTR("REUIdle: transfers %lu, driven %lu, floated %lu, VIC %lu, late %lu, entry late %lu, entry max %lu cyc, end low %lu, BA unknown %lu, loop low %lu, held %lu.%02lu Phi2 each\n"),
+                  REUIdleXfers, REUIdleDriven, REUIdleFloated, REUIdleVIC, REUIdleLate, REUEntryLate, REUEntryMaxCyc, REUEndLow, REUIdleUnknown, REULoopLow, Held / 100, Held % 100);
+               CmdChannel->printf(PSTR("REUDate: off %ld to %ld, lag %ld to %ld cyc\n"), REUDateMin, REUDateMax, REULagMin, REULagMax);
+               CmdChannel->printf(PSTR("DMAEnd: late %lu, setup to fall %lu to %lu cyc\n"), DMAEndLate, DMAEndMinCyc, DMAEndMaxCyc);
+               DMAEndMinCyc = 99999;
+               DMAEndLate = DMAEndMaxCyc = 0;
+               REUDateMin = REULagMin = 99999;
+               REUDateMax = REULagMax = -99999;
+               REUIdleXfers = REUIdleDriven = REUIdleFloated = REUIdleVIC = REUIdleLate = REUEntryLate = REUEntryMaxCyc = REUEndLow = REUIdleUnknown = REULoopLow = REUHeldCyc = 0;
+               break;
+            }
          #endif
          #ifdef DbgDoubleSample
             case 'q': //double-sample counts since the last tq, then cleared (a count landing between the two is dropped)

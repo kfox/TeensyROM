@@ -26,12 +26,73 @@ __attribute__((always_inline)) inline uint8_t DataPortWaitReadDMA()
    return ((DataIn & 0x0F) | ((DataIn >> 12) & 0xF0));
 }
 
+#ifdef DbgREUIdleDrive
+uint32_t DMAWriteEnd = 0;  //how a DMA write ends: 0 the release's way, 1 R/W driven high first, 2 that and the address let go before the data, 3 the release's way and then R/W driven high for 30 nS from the Phi2 fall, 4 the release's way and the wait for that fall alone
+volatile uint32_t DMAEndLate, DMAEndMinCyc = 99999, DMAEndMaxCyc;  //writes let go after the Phi2 fall; clocks from a write's setup to that fall as polled
+uint32_t DMADataDelaynS = 0;  //a write's data after its address
+uint32_t DMAAddrOrder = 0;    //units: how the address goes out, 0 the release's way; else the bus is taken over holding what is on it, then changed: 1 all at once, 2 A3+A4 then the rest, 3 the rest then A3+A4, 4 A0-A7 then A8-A15, 5 A3+A4, A0-A2, A5-A7, A8-A15, 6 odd lines then even, 7 even then odd.  tens: 1 an idle cycle only holds it
+uint32_t DMAAddrGapnS = 0;    //between the groups
+#define DMAAddrLines(Lines)  ((uint32_t)(Lines) << 16)
+static const uint32_t DMAAddrGroups[8][5] = {
+   {0},
+   {DMAAddrLines(0xFFFF), 0},
+   {DMAAddrLines(0x0018), DMAAddrLines(0xFFE7), 0},
+   {DMAAddrLines(0xFFE7), DMAAddrLines(0x0018), 0},
+   {DMAAddrLines(0x00FF), DMAAddrLines(0xFF00), 0},
+   {DMAAddrLines(0x0018), DMAAddrLines(0x0007), DMAAddrLines(0x00E0), DMAAddrLines(0xFF00), 0},
+   {DMAAddrLines(0xAAAA), DMAAddrLines(0x5555), 0},
+   {DMAAddrLines(0x5555), DMAAddrLines(0xAAAA), 0},
+};
+
+//At the setup point, with StartCycCnt latched to it
+void DMAAddrOut(uint32_t RegAddrBits, bool HoldOnly)
+{
+   const uint32_t Order = DMAAddrOrder % 10;
+   if (Order == 0 || Order > 7)
+   {
+      SetAddrBufsOut;
+      SetAddrPortDirOut;
+      return;
+   }
+   const uint32_t Held = ReadGPIO6 & GP6_AddrMask;
+   CORE_PIN19_PORTSET = Held;
+   CORE_PIN19_PORTCLEAR = ~Held & GP6_AddrMask;
+   SetAddrPortDirOut;
+   SetAddrBufsOut;
+   if (HoldOnly)
+   {  //the VIC's address with A12-A15 pulled up: made sure of, as a read of I/O would have side effects
+      CORE_PIN19_PORTSET = DMAAddrLines(0xF000);
+      return;
+   }
+   uint32_t Gone = 0;
+   for (const uint32_t *Group = DMAAddrGroups[Order]; *Group; Group++)
+   {
+      if (Gone) WaitUntil_nS(Gone);
+      CORE_PIN19_PORTSET = RegAddrBits & *Group;
+      CORE_PIN19_PORTCLEAR = ~RegAddrBits & *Group;
+      Gone += DMAAddrGapnS;
+   }
+}
+#endif
 __attribute__((always_inline)) inline void DataPortWriteWaitDMA(uint8_t Data)
 {  // for "normal" (non-VIC) C64 read cycles only
+   uint32_t RegBits = (Data & 0x0F) | ((Data & 0xF0) << 12);
+#ifdef DbgREUIdleDrive
+   if (DMADataDelaynS)
+   {
+      CORE_PIN10_PORTSET = RegBits;
+      CORE_PIN10_PORTCLEAR = ~RegBits & GP7_DataMask;
+      if (DMADataDelaynS > nS_DMARWDelay)
+      {
+         WaitUntil_nS(nS_DMARWDelay);
+         SetRWOutWrite;
+      }
+      WaitUntil_nS(DMADataDelaynS);
+   }
+#endif
    SetDataBufOut; //buffer out first
    SetDataPortDirOut; //then set data ports to outputs
 
-   uint32_t RegBits = (Data & 0x0F) | ((Data & 0xF0) << 12);
    CORE_PIN10_PORTSET = RegBits;
    CORE_PIN10_PORTCLEAR = ~RegBits & GP7_DataMask;
 
@@ -41,6 +102,14 @@ __attribute__((always_inline)) inline void DataPortWriteWaitDMA(uint8_t Data)
    WaitUntil_nS(nS_DMADataHold);  // nS_DataHold = 390 (err), 470 OK, 430 OK(?)
    //not checking Phi2 state due to tight timing and early in cycle call can cause early exit
 
+#ifdef DbgREUIdleDrive
+   if (DMAWriteEnd == 1 || DMAWriteEnd == 2) CORE_PIN0_PORTSET = CORE_PIN0_BITMASK;
+   if (DMAWriteEnd == 2)
+   {
+      SetAddrPortDirIn;
+      SetAddrBufsIn;
+   }
+#endif
    SetDataPortDirIn; //set data ports back to inputs/default
    SetDataBufIn;     //then set buffer dir to input
 }
@@ -638,20 +707,49 @@ bool DMAByte(uint8_t *Data)
    if (DMA_RnW)
    {  //Read Cycle: 
       //leave R/*W as input (Pulled Up, Read)
+#ifdef DbgREUIdleDrive
+      DMAAddrOut(RegAddrBits, false);
+#else
       SetAddrBufsOut;   //set address buffers to output
       SetAddrPortDirOut;//set address ports to output   
+#endif
       *Data = DataPortWaitReadDMA(); //wait for data, read it.  Different timing from DataPortWaitRead()
    }
    else
    {  //Write Cycle:
+#ifdef DbgREUIdleDrive
+      DMAAddrOut(RegAddrBits, false);
+#else
       SetAddrBufsOut;   //set address buffers to output
       SetAddrPortDirOut;//set address ports to output 
+#endif
       DataPortWriteWaitDMA(*Data);  //takes R/W low
       SetRWInput; //set R/*W back to input
    }
    
    SetAddrPortDirIn;//set address ports to input
    SetAddrBufsIn;   //set address buffers to input
+#ifdef DbgREUIdleDrive
+   if (DMAWriteEnd >= 3 && !DMA_RnW)
+   {
+      if (!GP6_Phi2(ReadGPIO6)) DMAEndLate++;
+      while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
+      const uint32_t Took = ARM_DWT_CYCCNT - StartCycCnt;
+      StartCycCnt += Took;
+      if (DMAWriteEnd == 3)
+      {
+         CORE_PIN0_PORTSET = CORE_PIN0_BITMASK;
+         CORE_PIN0_DDRREG |= CORE_PIN0_BITMASK;
+      }
+      if (Took < DMAEndMinCyc) DMAEndMinCyc = Took;
+      if (Took > DMAEndMaxCyc) DMAEndMaxCyc = Took;
+      if (DMAWriteEnd == 3)
+      {
+         WaitUntil_nS(30);
+         SetRWInput;
+      }
+   }
+#endif
    
    return true;
 }
@@ -670,13 +768,25 @@ void DMATransferISR()
    while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
    while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising
    
+#ifdef DbgREUIdleDrive
+   bool AtFall = false;
+#endif
    while (DMA_Count != DMA_Length)
    {
+#ifdef DbgREUIdleDrive
+      if (DMAWriteEnd >= 3 && !DMA_RnW && AtFall) {}  //DMAByte() ended at the fall
+      else
+#endif
+      {
       while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
       //phi2 has gone low..........................................................................     
       StartCycCnt = ARM_DWT_CYCCNT;
+      }
       
       if (!DMAByte(&DMA_Buffer[DMA_Count])) return;
+#ifdef DbgREUIdleDrive
+      AtFall = true;
+#endif
 
       DMA_Count++;
    }
