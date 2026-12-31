@@ -84,7 +84,7 @@ Tried, each with a serial switch in a `DbgREUIdleDrive` build, and none of them 
 | The address floats in held cycles that move no byte | `tu7` drives `$0400` in them | still damaged |
 | R/W rises too slowly after a write | `tl1` and `tl3` drive it high | still damaged |
 | The address setup is too early or too late | `te410` to `te470` | each value clean on some power-ups and damaged on others |
-| Too many address lines switch at once | `tf1` to `tf7` with `tt10` stagger them | damaged in 13 of 16 runs |
+| Too many address lines switch at once | `tf01` to `tf07` with `tt10` stagger them | damaged in 13 of 16 runs |
 | The idle cycle's own address change does it | `tf11` holds the address already there | still damaged |
 | The write is let go too late | `tw###`, release 694 to 904 after the Phi2 fall | still damaged; from 654 down the writes themselves are lost |
 | The VIC-II Kawari's /RAS timing | modified Kawari firmware, then an 8562 | still damaged |
