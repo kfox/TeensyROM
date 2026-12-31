@@ -89,7 +89,7 @@ class Compare(unittest.TestCase):
 
     def test_damage_the_client_put_right_is_counted(self):
         self.assertEqual(self.compare(RepairingBoard(), 'fetch:10')[0], {'fetch:10': [1, 1, 0]})
-        self.assertEqual(reuab.repaired(self.damaged_board()), ([(0x5010, 1)], 0))
+        self.assertEqual(reuab.repaired(self.damaged_board()), [(0x5010, 1)])
 
     def damaged_board(self):
         board = RepairingBoard()
@@ -104,8 +104,14 @@ class Compare(unittest.TestCase):
 
     def test_the_defaults_come_back_before_the_ram_is_read(self):
         board = Board()
-        self.compare(board, 'stash:10/tu7/te410')
-        self.assertEqual(board.sent, ['tu7', 'te410', 'td'])
+        self.compare(board, 'stash:10/tu7/te410/tf11')
+        self.assertEqual(board.sent, ['tu7', 'te410', 'tf11', 'td', 'tu0', 'tf00'])
+
+    def test_a_stopped_clients_log_is_not_believed(self):
+        board = RepairingBoard()
+        with mock.patch.object(reuab, 'blocks', return_value=7), mock.patch.object(reuab, 'repaired') as repaired:
+            self.assertEqual(self.compare(board, 'fetch:10')[0], {'fetch:10': [1, 1, 1]})
+        repaired.assert_not_called()
 
     def test_a_command_the_board_did_not_take_ends_it(self):
         board = Board()

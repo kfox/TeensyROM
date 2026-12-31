@@ -13,9 +13,9 @@
 The damage REU transfers do comes and goes within a power-up, so settings run one after another cannot be
 compared. Here one run of reuram.a goes through them all in turn, starting one further along each round,
 and the host compares all the RAM the transfers leave alone after each turn, and takes from the client what it
-found changed in $4000-$7FFF and put right before that. While the host reads, the
-client does no transfers and the timings are the defaults (td). td leaves the DbgREUIdleDrive switches
-(tu tg to tz tf tt tl) as they are: name each one a setting changes in every setting.
+found changed in $4000-$7FFF and put right before that, unless the C64 stopped. While the host reads, the
+client does no transfers, the timings are the defaults (td), and the DbgREUIdleDrive switches the setting named
+(tu tg tz tf tt tl) are back at 0. Only to stays as set: name it in every setting if one changes it.
 
 A quiet power-up shows nothing about any setting: count only those where the known bad one failed, and
 include none as a control. Resets the C64 when done, and overwrites 16K of the REU's bank 0: one kept in a
@@ -30,6 +30,7 @@ WATCHED = 0x4000, 0x8000
 COMMAND = PAR + LENGTH + 3
 CLIENT_LOGS = PAR, 0xC500
 LISTED = 5
+STAYS_AFTER_TD = re.compile(r't[ugzftl]\d+')
 Setting = collections.namedtuple('Setting', 'name kind length commands')
 
 
@@ -57,10 +58,8 @@ def changes(before, after):
 
 
 def repaired(tr):
-    """([(address, bits)] the client logged since it started, how many more it found past the end of its log)"""
-    results = read_results(tr)
-    log = read_log(tr, results['logged'])
-    return [(at, value ^ (at & 0xFF) ^ (at >> 8)) for at, value in log], results['damaged'] - len(log)
+    """[(address, bits)] the client logged since it started."""
+    return [(at, value ^ (at & 0xFF) ^ (at >> 8)) for at, value in read_log(tr, read_results(tr)['logged'])]
 
 
 def put(tr, at, data):
@@ -91,6 +90,11 @@ def send(tr, command):
         raise SystemExit(f'the board did not take {command}. It said:\n{answer.strip()}')
 
 
+def undo(commands):
+    """The host's own DMA obeys the switches td leaves alone: with tf07 it cannot even load the client."""
+    return ['td'] + [re.sub(r'\d', '0', each) for each in commands if STAYS_AFTER_TD.fullmatch(each)] if commands else []
+
+
 def take_turn(tr, turn, seconds):
     """(RAM after it, whether the client still runs)."""
     put(tr, PAR + LENGTH, parameters('none', turn.length))
@@ -99,8 +103,8 @@ def take_turn(tr, turn, seconds):
         send(tr, command)
     put(tr, COMMAND, [COMMANDS[turn.kind]])
     time.sleep(seconds)
-    if turn.commands:
-        send(tr, 'td')
+    for command in undo(turn.commands):
+        send(tr, command)
     put(tr, COMMAND, [COMMANDS['none']])
     time.sleep(1.2)
     after, count = dump(tr), blocks(tr)
@@ -124,13 +128,13 @@ def compare(tr, settings, minutes, seconds, overwrite):
         for turn in turns(settings, number):
             before = before or begin(tr, overwrite)
             after, runs = take_turn(tr, turn, seconds)
-            logged, unlogged = repaired(tr)
+            logged = repaired(tr) if runs else []  # a stopped client's log may be damaged too
             changed = sorted({**dict(changes(before, after)), **dict(logged)}.items())
             count = tally[turn.name]
             count[0] += 1
             count[1] += bool(changed) or not runs
             count[2] += not runs
-            print(time.strftime('%H:%M:%S'), turn.name, f'{len(changed) + unlogged} bytes changed', '' if runs else 'and the C64 STOPPED',
+            print(time.strftime('%H:%M:%S'), turn.name, f'{len(changed)} bytes changed', '' if runs else 'and the C64 STOPPED',
                   rows(changed), flush=True)
             before = after if runs and not changed else None
         number += 1
