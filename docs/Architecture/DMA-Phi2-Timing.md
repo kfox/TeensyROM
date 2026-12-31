@@ -73,9 +73,27 @@ Measured again the same day on the 8562 with `reuab.py`, which counts the repair
 | REU to C64 | Release | 13 of 46 | 3 of 6 |
 | REU to C64 | Changed | 3 of 46 | 2 of 6 |
 
-So it takes a transfer that writes C64 RAM. "Changed" did better here and no better in the longer run above, and one of its three turns stopped the C64, so it is not a fix.
+So it takes a transfer that writes C64 RAM.
 
-What the damage looks like: usually one low address byte, the DRAM's row, wrong over several pages. With the Kawari it was often a whole row holding what its neighbor in A3 or A4 holds; with the 8562 more often one to six bytes.
+A last run the same evening, also with `reuab.py` on the 8562, split "Changed" into its parts. It was stopped during the sixth power-up.
+
+| Settings, REU to C64 | Turns that damaged RAM | Of them stopped the C64 | Power-ups damaged |
+| --- | --- | --- | --- |
+| Release | 27 of 65 | 5 | 5 of 6 |
+| `te410/tw444/ty424`, address setup 410 alone | 7 of 65 | 1 | 4 of 6 |
+| `tu7/tl3/te410/tw444/ty424`, "Changed" | 10 of 65 | 2 | 6 of 6 |
+| `tu7/tl3`, idle cycles driven and R/W pushed high | 11 of 65 | 2 | 3 of 6 |
+| `tu7/tl4`, idle cycles driven and the wait for the Phi2 fall alone | 12 of 65 | 2 | 3 of 6 |
+
+Each of these did better than the release and none is a fix: every one still damaged RAM and stopped the C64. The first table, taken with the tool that missed repaired damage, shows no such difference. A setup of 410 is 5 nS under where the Teensy was seen to read Phi2 high (above), and that was measured with the Kawari only.
+
+**The damage is old RAM contents from another row, not the DMA's data.** From 55 dumps of a damaged C64, taken with the Kawari at many settings, with 8 or more bytes wrong at one low address byte in 75 places:
+
+- In 68 of the 75 only one half of each byte was wrong, so only one of the two 4-bit RAM chips had the wrong row.
+- Taking each chip's half on its own gives 82 cases. In 41 it holds what the row one address line away held: 17 were A4, 15 A3, 3 A1, 2 A5, 2 A7, 1 A0 and 1 A2. In 13 it holds one value throughout. The other 28 fit neither.
+- The runs with the 8562 kept no dumps, but their larger groups mostly show the same difference, one bit, most often A4, then A3, then A5.
+
+A DMA write that landed at the wrong address would change one byte, not the same low address over dozens of pages. For changes of one to a few bytes, which are common with the 8562, these tests cannot tell the two apart.
 
 Tried, each with a serial switch in a `DbgREUIdleDrive` build, and none of them a fix:
 
