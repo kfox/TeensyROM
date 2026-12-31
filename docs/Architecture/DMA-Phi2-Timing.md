@@ -82,11 +82,11 @@ Tried, each with a serial switch in a `DbgREUIdleDrive` build, and none of them 
 | Theory | Switch | Result |
 | --- | --- | --- |
 | The address floats in held cycles that move no byte | `tu7` drives `$0400` in them | still damaged |
-| R/W rises too slowly after a write | `tl1` and `tl3` drive it high | still damaged |
+| R/W rises too slowly after a write | `tl1` and `tl3` drive it high | still damaged. A write held on purpose into the next VIC phase (`tw694`) changed `$07F8-$07FF`, the sprite pointers the VIC reads there, in all 7 turns; the damage at release settings is not confined to those |
 | The address setup is too early or too late | `te410` to `te470` | each value clean on some power-ups and damaged on others |
 | Too many address lines switch at once | `tf01` to `tf07` with `tt10` stagger them | damaged in 13 of 16 runs |
 | The idle cycle's own address change does it | `tf11` holds the address already there | still damaged |
-| The write is let go too late | `tw###`, release 694 to 904 after the Phi2 fall | still damaged; from 654 down the writes themselves are lost |
+| The write is let go too late | `tw264` to `tw474`, release 694 to 904 after the Phi2 fall | still damaged; from 654 down the writes themselves are lost |
 | The VIC-II Kawari's /RAS timing | modified Kawari firmware, then an 8562 | still damaged |
 
 The set is chosen at runtime in IOHandlers.h (PAL by default, NTSC or NTSC C128 once the machine is detected). Non-DMA values such as `nS_DataSetup`, `nS_DataHold` and `nS_VICStart` are timed from the rising or falling edge directly and are not covered here; their windows are in [Timing-Margins.md](Timing-Margins.md).
