@@ -30,6 +30,7 @@ WATCHED = 0x4000, 0x8000
 COMMAND = PAR + LENGTH + 3
 CLIENT_LOGS = PAR, 0xC500
 LISTED = 5
+LOG_HOLDS = 255  # reuram.a's
 STAYS_AFTER_TD = re.compile(r't[ugzftl]\d+')
 Setting = collections.namedtuple('Setting', 'name kind length commands')
 
@@ -60,6 +61,10 @@ def changes(before, after):
 def repaired(tr):
     """[(address, bits)] the client logged since it started."""
     return [(at, value ^ (at & 0xFF) ^ (at >> 8)) for at, value in read_log(tr, read_results(tr)['logged'])]
+
+
+def how_many(changed, logged):
+    return f"{'at least ' if len(logged) == LOG_HOLDS else ''}{len(changed)} bytes changed"
 
 
 def put(tr, at, data):
@@ -99,12 +104,16 @@ def take_turn(tr, turn, seconds):
     """(RAM after it, whether the client still runs)."""
     put(tr, PAR + LENGTH, parameters('none', turn.length))
     time.sleep(0.05)
-    for command in turn.commands:
-        send(tr, command)
-    put(tr, COMMAND, [COMMANDS[turn.kind]])
-    time.sleep(seconds)
-    for command in undo(turn.commands):
-        send(tr, command)
+    sent = []
+    try:
+        for command in turn.commands:
+            send(tr, command)
+            sent.append(command)
+        put(tr, COMMAND, [COMMANDS[turn.kind]])
+        time.sleep(seconds)
+    finally:
+        for command in undo(sent):
+            send(tr, command)
     put(tr, COMMAND, [COMMANDS['none']])
     time.sleep(1.2)
     after, count = dump(tr), blocks(tr)
@@ -134,7 +143,7 @@ def compare(tr, settings, minutes, seconds, overwrite):
             count[0] += 1
             count[1] += bool(changed) or not runs
             count[2] += not runs
-            print(time.strftime('%H:%M:%S'), turn.name, f'{len(changed)} bytes changed', '' if runs else 'and the C64 STOPPED',
+            print(time.strftime('%H:%M:%S'), turn.name, how_many(changed, logged), '' if runs else 'and the C64 STOPPED',
                   rows(changed), flush=True)
             before = after if runs and not changed else None
         number += 1

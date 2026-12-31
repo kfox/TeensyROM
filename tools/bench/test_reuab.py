@@ -33,6 +33,11 @@ class Changes(unittest.TestCase):
     def test_they_are_grouped_by_row(self):
         self.assertEqual(reuab.rows([(0x4010, 4), (0x4110, 4), (0x4020, 1)]), '$10 bits $04 x2, $20 bits $01 x1')
 
+    def test_a_full_log_is_a_lower_bound(self):
+        log = [(0x5000 + n, 1) for n in range(255)]
+        self.assertEqual(reuab.how_many(log, log), 'at least 255 bytes changed')
+        self.assertEqual(reuab.how_many(log[1:], log[1:]), '254 bytes changed')
+
 
 class Board:
     """RAM, and a client that damages it while it fetches."""
@@ -106,6 +111,14 @@ class Compare(unittest.TestCase):
         board = Board()
         self.compare(board, 'stash:10/tu7/te410/tf11')
         self.assertEqual(board.sent, ['tu7', 'te410', 'tf11', 'td', 'tu0', 'tf00'])
+
+    def test_the_defaults_come_back_when_a_turn_is_cut_short(self):
+        board = Board()
+        poke = board.poke
+        board.poke = lambda at, data: at != reuab.COMMAND and poke(at, data)
+        with self.assertRaises(SystemExit):
+            self.compare(board, 'fetch:10/te410/tf07')
+        self.assertEqual(board.sent, ['te410', 'tf07', 'td', 'tf00'])
 
     def test_a_stopped_clients_log_is_not_believed(self):
         board = RepairingBoard()
