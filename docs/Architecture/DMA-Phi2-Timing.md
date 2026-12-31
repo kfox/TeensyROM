@@ -53,7 +53,7 @@ On some NTSC C64s an REU transfer changes RAM it has nothing to do with, from on
 
 **It comes and goes**, from one power-up to the next and for many minutes at a time within one. Settings run one after another cannot be compared: several looked clean for up to 45 runs and then failed. Only settings that take turns inside one run of the client, beside one known to fail, say anything, and only over several power-ups.
 
-Measured on 12/30/2026 on a 250466 NTSC C64, 10-byte REU to C64 transfers back to back, 8 seconds a turn, all the RAM outside the transfers compared after each. "Changed" is `tu7/tl3/te410/tw444/ty424`: every idle cycle driven, R/W pushed high after the Phi2 fall, address setup 410.
+Measured on 12/30/2026 on a 250466 NTSC C64, 10-byte REU to C64 transfers back to back, 8 seconds a turn, all the RAM outside the transfers compared after each. These counts are lower bounds: the client puts right what it finds changed in `$4000-$7FFF` about once a second, and damage it had already repaired there was not counted. `reuab.py` counts it. "Changed" is `tu7/tl3/te410/tw444/ty424`: every idle cycle driven, R/W pushed high after the Phi2 fall, address setup 410.
 
 | VIC-II | Settings | Turns that damaged RAM | Power-ups damaged |
 | --- | --- | --- | --- |
@@ -63,6 +63,17 @@ Measured on 12/30/2026 on a 250466 NTSC C64, 10-byte REU to C64 transfers back t
 | Kawari Large | Changed | 7 of 42 | 3 of 4 |
 | Kawari Large, /RAS rising later | Release | 2 of 42 | 1 of 4 |
 | Kawari Large, /RAS rising later | Changed | 5 of 42 | 4 of 4 |
+
+Measured again the same day on the 8562 with `reuab.py`, which counts the repaired damage too, 10 seconds a turn over six power-ups. These are not to be added to the counts above.
+
+| Transfer | Settings | Turns that damaged RAM | Power-ups damaged |
+| --- | --- | --- | --- |
+| None | Release | 0 of 46 | 0 of 6 |
+| C64 to REU | Release | 0 of 46 | 0 of 6 |
+| REU to C64 | Release | 13 of 46 | 3 of 6 |
+| REU to C64 | Changed | 3 of 46 | 2 of 6 |
+
+So it takes a transfer that writes C64 RAM. "Changed" did better here and no better in the longer run above, and one of its three turns stopped the C64, so it is not a fix.
 
 What the damage looks like: usually one low address byte, the DRAM's row, wrong over several pages. With the Kawari it was often a whole row holding what its neighbor in A3 or A4 holds; with the 8562 more often one to six bytes.
 
